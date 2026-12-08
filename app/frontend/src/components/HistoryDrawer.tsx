@@ -86,8 +86,8 @@ export default function HistoryDrawer({ open, onClose, models, currentConversati
                 </button>
                 <button
                   onClick={() => toggle({ conversation_id: c.conversation_id, model: c.model.key, title: c.title })}
-                  title={saved ? 'Remove from Saved' : 'Save'}
-                  aria-label={saved ? 'Remove from Saved' : 'Save'}
+                  title={saved ? 'Remove from Favorites' : 'Add to Favorites'}
+                  aria-label={saved ? 'Remove from Favorites' : 'Add to Favorites'}
                   className={`p-2 mt-1.5 mr-1 rounded-lg hover:bg-white ${saved ? 'text-amber-500' : 'text-text-tertiary opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
                 >
                   <Star className="w-3.5 h-3.5" fill={saved ? 'currentColor' : 'none'} />

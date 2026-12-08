@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Loader2, Play, RotateCcw, Sparkles, Star, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Loader2, Play, RotateCcw, Sparkles, X } from 'lucide-react';
 import { apiClient, Field, FieldGroup, Model, ModelKey } from '../lib/api';
 import { GenieThreads } from '../lib/genie';
 import { downloadXlsx } from '../lib/export';
@@ -19,7 +19,7 @@ interface Props {
   pending: { model: ModelKey; question: string; nonce: number } | null;
   onPendingConsumed: () => void;
   onSwitchAndAsk: (target: ModelKey, question: string) => void;
-  /** Resume a past conversation (welcome page Recent and Saved). */
+  /** Resume a past conversation (welcome page Recent and Favorites). */
   onOpenConversation: (model: ModelKey, conversationId: string) => Promise<void>;
   onViewHistory: () => void;
 }
@@ -175,17 +175,6 @@ export default function Explorer({
           }
           className="flex-1 text-sm outline-none placeholder:text-text-tertiary"
         />
-        {turns.length > 0 && conversationId && (
-          <button
-            type="button"
-            onClick={() => toggleSaved({ conversation_id: conversationId, model, title: turns[0].question })}
-            title={saved ? 'Remove from Saved' : 'Save this conversation to your welcome page'}
-            className={`text-xs px-3 py-2 rounded-xl hover:bg-gray-100 flex items-center gap-1.5 ${saved ? 'text-amber-600' : 'text-text-secondary'}`}
-          >
-            <Star className="w-3.5 h-3.5" fill={saved ? 'currentColor' : 'none'} />
-            {saved ? 'Saved' : 'Save'}
-          </button>
-        )}
         {turns.length > 0 && (
           <button
             type="button"
@@ -327,6 +316,12 @@ export default function Explorer({
               }}
               onExport={() => downloadXlsx(t, current?.agent_name || 'Genie', dataAsOf, null, current?.metric_view)}
               onRerun={() => genie.rerun(model, t)}
+              // Favorite marks the whole conversation; it sits on the newest answer.
+              favorite={
+                i === turns.length - 1 && conversationId
+                  ? { on: saved, toggle: () => toggleSaved({ conversation_id: conversationId, model, title: turns[0].question }) }
+                  : undefined
+              }
             />
           </div>
         ))}

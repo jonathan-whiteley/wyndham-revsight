@@ -16,7 +16,7 @@ interface Props {
 
 const RECENT = 5;
 
-/** Empty-thread home: ask box, a few starters, recent conversations from Genie and the ones saved in this browser. */
+/** Empty-thread home: ask box, a few starters, recent conversations from Genie and favorites kept in this browser. */
 export default function Welcome({ models, samples, onAsk, composer, onOpen, onViewAll }: Props) {
   const list = useConversationList(models);
   const { saved, remove } = useSaved();
@@ -100,18 +100,18 @@ export default function Welcome({ models, samples, onAsk, composer, onOpen, onVi
 
         <section className="bg-white rounded-2xl border border-gray-100 shadow-soft p-3 min-h-[230px] flex flex-col">
           <div className="px-2.5 pt-1 pb-2">
-            <h2 className="text-xs font-medium text-text-secondary">Saved</h2>
+            <h2 className="text-xs font-medium text-text-secondary">Favorites</h2>
           </div>
           {saved.map(s =>
             row(
               s.conversation_id,
               s.model,
               s.title,
-              `Saved ${when(s.savedAt)}${label(s.model)}`,
+              `Added ${when(s.savedAt)}${label(s.model)}`,
               <button
                 onClick={() => remove(s.conversation_id)}
-                title="Remove from Saved"
-                aria-label="Remove from Saved"
+                title="Remove from Favorites"
+                aria-label="Remove from Favorites"
                 className="p-2 mt-1 mr-1 rounded-lg text-text-tertiary opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-white"
               >
                 <X className="w-3.5 h-3.5" />
@@ -121,8 +121,8 @@ export default function Welcome({ models, samples, onAsk, composer, onOpen, onVi
           {!saved.length && (
             <div className="m-auto text-center px-4">
               <Star className="w-5 h-5 mx-auto text-text-tertiary mb-2" />
-              <p className="text-sm font-medium text-text-secondary">No saved conversations yet</p>
-              <p className="text-[11px] text-text-tertiary mt-1">Use Save on a thread, or the star in past conversations, to keep it here.</p>
+              <p className="text-sm font-medium text-text-secondary">No favorites yet</p>
+              <p className="text-[11px] text-text-tertiary mt-1">Use Favorite on an answer, or the star in past conversations, to keep it here.</p>
             </div>
           )}
         </section>
