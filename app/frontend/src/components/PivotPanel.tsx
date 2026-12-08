@@ -208,7 +208,8 @@ export default function PivotPanel({
             {p.field.label}
           </span>
         ))}
-        {queued.filter(p => p.zone === zone).map(p => (
+        {/* A queued field this answer already has in this zone is shown once, as the placed chip. */}
+        {queued.filter(p => p.zone === zone && !spec[zone].includes(matchColumn(columns, p.field.name, p.field.label) || '')).map(p => (
           <span
             key={p.field.name}
             draggable

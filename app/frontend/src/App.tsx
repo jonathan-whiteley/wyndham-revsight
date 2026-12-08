@@ -100,6 +100,8 @@ function App() {
           pending={pending}
           onPendingConsumed={() => setPending(null)}
           onSwitchAndAsk={askIn}
+          onOpenConversation={openConversation}
+          onViewHistory={() => setHistoryOpen(true)}
         />
       </main>
     </div>

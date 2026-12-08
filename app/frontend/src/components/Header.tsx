@@ -1,4 +1,4 @@
-import { History, Loader2, Sparkles, ShieldCheck } from 'lucide-react';
+import { History, Loader2, ShieldCheck } from 'lucide-react';
 import { formatDate } from '../lib/format';
 
 interface HeaderProps {
@@ -16,7 +16,7 @@ export default function Header({ dataAsOf, onHistory }: HeaderProps) {
           <div className="h-8 w-px bg-gray-200"></div>
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-wyndham-blue to-wyndham-blue-light flex items-center justify-center">
-              <Sparkles className="w-4 h-4 text-white" />
+              <img src="/genie-mark-white.svg" alt="Genie" className="w-6 h-6" />
             </div>
             <div>
               <p className="font-semibold text-sm">RevSight IQ</p>

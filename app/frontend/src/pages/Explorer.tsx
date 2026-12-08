@@ -1,11 +1,13 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, GitBranch, Layers, Loader2, MessageSquareText, Play, RotateCcw, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Loader2, Play, RotateCcw, Sparkles, Star, X } from 'lucide-react';
 import { apiClient, Field, FieldGroup, Model, ModelKey } from '../lib/api';
 import { GenieThreads } from '../lib/genie';
 import { downloadXlsx } from '../lib/export';
 import { readCache, writeCache } from '../lib/cache';
 import { batchQuestion } from '../lib/batch';
+import { useSaved } from '../lib/saved';
 import ResultCard from '../components/ResultCard';
+import Welcome from '../components/Welcome';
 import PivotPanel, { matchColumn, Placement, railZone } from '../components/PivotPanel';
 
 interface Props {
@@ -17,9 +19,23 @@ interface Props {
   pending: { model: ModelKey; question: string; nonce: number } | null;
   onPendingConsumed: () => void;
   onSwitchAndAsk: (target: ModelKey, question: string) => void;
+  /** Resume a past conversation (welcome page Recent and Saved). */
+  onOpenConversation: (model: ModelKey, conversationId: string) => Promise<void>;
+  onViewHistory: () => void;
 }
 
-export default function Explorer({ model, models, onModelChange, genie, dataAsOf, pending, onPendingConsumed, onSwitchAndAsk }: Props) {
+export default function Explorer({
+  model,
+  models,
+  onModelChange,
+  genie,
+  dataAsOf,
+  pending,
+  onPendingConsumed,
+  onSwitchAndAsk,
+  onOpenConversation,
+  onViewHistory,
+}: Props) {
   const [fields, setFields] = useState<FieldGroup[]>([]);
   const [fieldsState, setFieldsState] = useState<{ loading: boolean; error?: string }>({ loading: true });
   const [question, setQuestion] = useState('');
@@ -29,6 +45,7 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
   // Fields checked in the rail or dropped in the pivot, waiting for Go (one Genie query for all of them).
   const [queuedByModel, setQueued] = useState<Record<ModelKey, Placement[]>>({});
   const bottom = useRef<HTMLDivElement>(null);
+  const { isSaved, toggle: toggleSaved } = useSaved();
 
   const turns = genie.threads[model]?.turns || [];
   const placements = placementsByModel[model] || [];
@@ -36,6 +53,11 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
   const current = models.find(m => m.key === model);
   const other = models.find(m => m.key !== model);
   const busy = turns.some(t => t.status === 'pending');
+  const conversationId = genie.threads[model]?.conversationId;
+  const saved = isSaved(conversationId);
+  // Welcome page: nothing asked yet. The pivot hides until there's an answer or a queued field to show in it.
+  const welcome = !turns.length;
+  const showPivot = !welcome || queued.length > 0;
   const activeTurn = turns.find(t => t.id === activeTurnId[model]) || [...turns].reverse().find(t => t.status !== 'error' && t.result?.columns.length) || null;
 
   // Show the last-known fields and starters for this agent at once, then refresh them.
@@ -122,6 +144,81 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
     go();
   };
 
+  const composer = (
+    <form onSubmit={onSubmit} className="bg-white rounded-2xl border border-gray-100 shadow-medium p-3">
+      {queued.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 mb-3 pb-3 border-b border-gray-100 text-xs">
+          <span className="text-text-tertiary mr-1">Queued for Go:</span>
+          {queued.map(q => (
+            <span key={q.field.name} className="px-2 py-0.5 rounded-lg border border-dashed border-wyndham-blue/50 text-wyndham-blue flex items-center gap-1">
+              {q.field.label}
+              <span className="text-text-tertiary">→ {q.zone === 'cols' ? 'Columns' : q.zone === 'rows' ? 'Rows' : 'Values'}</span>
+              <button type="button" onClick={() => unqueueField(q.field.name)} aria-label={`Remove ${q.field.label}`}>
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+          <button type="button" onClick={() => setQueue(() => [])} className="ml-auto text-text-tertiary hover:text-text-primary">
+            Clear
+          </button>
+        </div>
+      )}
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-xl wyndham-gradient flex items-center justify-center">
+          <Sparkles className="w-4 h-4 text-white" />
+        </div>
+        <input
+          value={question}
+          onChange={e => setQuestion(e.target.value)}
+          placeholder={
+            turns.length ? 'Ask a follow-up, or check fields and press Go…' : 'Ask a question…'
+          }
+          className="flex-1 text-sm outline-none placeholder:text-text-tertiary"
+        />
+        {turns.length > 0 && conversationId && (
+          <button
+            type="button"
+            onClick={() => toggleSaved({ conversation_id: conversationId, model, title: turns[0].question })}
+            title={saved ? 'Remove from Saved' : 'Save this conversation to your welcome page'}
+            className={`text-xs px-3 py-2 rounded-xl hover:bg-gray-100 flex items-center gap-1.5 ${saved ? 'text-amber-600' : 'text-text-secondary'}`}
+          >
+            <Star className="w-3.5 h-3.5" fill={saved ? 'currentColor' : 'none'} />
+            {saved ? 'Saved' : 'Save'}
+          </button>
+        )}
+        {turns.length > 0 && (
+          <button
+            type="button"
+            onClick={() => genie.reset(model)}
+            className="text-xs px-3 py-2 rounded-xl text-text-secondary hover:bg-gray-100 flex items-center gap-1.5"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            New analysis
+          </button>
+        )}
+        {queued.length > 0 ? (
+          <button
+            type="submit"
+            disabled={busy}
+            title={busy ? 'Genie is still answering' : 'Ask Genie for every queued field in one query'}
+            className="h-9 px-4 rounded-xl bg-wyndham-blue text-white text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Play className="w-3.5 h-3.5" />
+            Go ({queued.length})
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={busy || !question.trim()}
+            className="w-9 h-9 rounded-xl bg-wyndham-blue text-white flex items-center justify-center disabled:opacity-50"
+          >
+            <ArrowUp className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+    </form>
+  );
+
   return (
     <div className="grid grid-cols-12 gap-5">
       {/* Left rail: data model + routing + fields */}
@@ -147,17 +244,8 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
             </>
           )}
 
-          {current && (
-            <div className="rounded-xl bg-wyndham-blue/5 border border-wyndham-blue/10 p-3 mb-4 text-[11px]">
-              <div className="flex items-center gap-1.5 font-medium text-wyndham-blue mb-1">
-                <GitBranch className="w-3.5 h-3.5" />
-                Routed to Genie agent
-              </div>
-              <p className="text-text-primary font-medium">{current.agent_name}</p>
-              {current.metric_view && <p className="text-text-secondary font-mono mt-0.5 break-all">{current.metric_view}</p>}
-              {current.grain && <p className="text-text-tertiary mt-1">Grain: {current.grain}</p>}
-              {current.error && <p className="text-amber-700 mt-1">You can't open this Genie agent yet. Ask its owner for CAN VIEW or CAN RUN.</p>}
-            </div>
+          {current?.error && (
+            <p className="text-[11px] text-amber-700 mb-4">You can't open {current.agent_name} yet. Ask its owner for CAN VIEW or CAN RUN.</p>
           )}
 
           <h3 className="font-semibold text-sm mb-1">Fields</h3>
@@ -199,53 +287,21 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
               </div>
             </div>
           ))}
-          <div className="rounded-xl bg-surface-secondary p-3 text-[11px] text-text-secondary">
-            <div className="flex items-center gap-1.5 font-medium text-text-primary mb-1">
-              <Layers className="w-3.5 h-3.5 text-wyndham-blue" />
-              Semantic layer
-            </div>
-            Measures are defined once in the Unity Catalog metric view, so every answer uses the same RevPAR.
-          </div>
         </div>
       </aside>
 
-      {/* Thread */}
-      <div className="col-span-7 flex flex-col gap-4 min-h-[calc(100vh-7rem)]">
-        <div className="flex items-center gap-2 text-xs text-text-secondary px-1">
-          <MessageSquareText className="w-3.5 h-3.5 text-wyndham-blue" />
-          Thread with <b className="text-text-primary">{current?.agent_name || 'Genie'}</b>
-          {models.length > 1 && <span className="text-text-tertiary">· each data model keeps its own thread; switch back to resume</span>}
-        </div>
-
-        {!turns.length && (
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-soft p-8">
-            <div className="w-12 h-12 rounded-2xl wyndham-gradient flex items-center justify-center mb-4">
-              <Sparkles className="w-6 h-6 text-white" />
-            </div>
-            <h2 className="text-lg font-semibold">Build a report from scratch</h2>
-            <p className="text-sm text-text-secondary mt-1 mb-5">
-              Ask in plain English, or check fields on the left and press Go to build the report in one query.
-              {current?.metric_view && (
-                <>
-                  {' '}
-                  Genie writes the SQL against <span className="font-mono text-xs">{current.metric_view}</span>.
-                </>
-              )}
-            </p>
-            <div className="flex flex-col gap-2">
-              {samples.map(q => (
-                <button
-                  key={q}
-                  onClick={() => send(q)}
-                  className="text-left text-sm px-4 py-3 rounded-xl border border-gray-200 hover:border-wyndham-blue hover:text-wyndham-blue"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          </div>
+      {/* Thread (or the welcome page before the first question) */}
+      <div className={`${showPivot ? 'col-span-7' : 'col-span-10'} flex flex-col gap-4 min-h-[calc(100vh-7rem)]`}>
+        {welcome && (
+          <Welcome
+            models={models}
+            samples={samples}
+            onAsk={send}
+            composer={composer}
+            onOpen={onOpenConversation}
+            onViewAll={onViewHistory}
+          />
         )}
-
         {turns.map((t, i) => (
           <div key={t.id}>
             <ResultCard
@@ -275,74 +331,14 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
           </div>
         ))}
         <div ref={bottom} />
-        {/* Composer: sticky at the bottom of the thread column, so it never covers the side panels */}
-        <div className="sticky bottom-0 z-40 mt-auto pt-3 pb-4 bg-gradient-to-t from-surface-secondary via-surface-secondary">
-          <form onSubmit={onSubmit} className="bg-white rounded-2xl border border-gray-100 shadow-medium p-3">
-            {queued.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 mb-3 pb-3 border-b border-gray-100 text-xs">
-                <span className="text-text-tertiary mr-1">Queued for Go:</span>
-                {queued.map(q => (
-                  <span key={q.field.name} className="px-2 py-0.5 rounded-lg border border-dashed border-wyndham-blue/50 text-wyndham-blue flex items-center gap-1">
-                    {q.field.label}
-                    <span className="text-text-tertiary">→ {q.zone === 'cols' ? 'Columns' : q.zone === 'rows' ? 'Rows' : 'Values'}</span>
-                    <button type="button" onClick={() => unqueueField(q.field.name)} aria-label={`Remove ${q.field.label}`}>
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-                <button type="button" onClick={() => setQueue(() => [])} className="ml-auto text-text-tertiary hover:text-text-primary">
-                  Clear
-                </button>
-              </div>
-            )}
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl wyndham-gradient flex items-center justify-center">
-                <Sparkles className="w-4 h-4 text-white" />
-              </div>
-              <input
-                value={question}
-                onChange={e => setQuestion(e.target.value)}
-                placeholder={
-                  turns.length ? `Ask ${current?.agent_name || 'Genie'} a follow-up, or check fields and press Go…` : `Ask ${current?.agent_name || 'Genie'} a question…`
-                }
-                className="flex-1 text-sm outline-none placeholder:text-text-tertiary"
-              />
-              {turns.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => genie.reset(model)}
-                  className="text-xs px-3 py-2 rounded-xl text-text-secondary hover:bg-gray-100 flex items-center gap-1.5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  New analysis
-                </button>
-              )}
-              {queued.length > 0 ? (
-                <button
-                  type="submit"
-                  disabled={busy}
-                  title={busy ? 'Genie is still answering' : 'Ask Genie for every queued field in one query'}
-                  className="h-9 px-4 rounded-xl bg-wyndham-blue text-white text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  Go ({queued.length})
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={busy || !question.trim()}
-                  className="w-9 h-9 rounded-xl bg-wyndham-blue text-white flex items-center justify-center disabled:opacity-50"
-                >
-                  <ArrowUp className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
+        {turns.length > 0 && (
+          // Composer: sticky at the bottom of the thread column, so it never covers the side panels
+          <div className="sticky bottom-0 z-40 mt-auto pt-3 pb-4 bg-gradient-to-t from-surface-secondary via-surface-secondary">{composer}</div>
+        )}
       </div>
 
       {/* Pivot */}
-      <aside className="col-span-3">
+      <aside className={`col-span-3 ${showPivot ? '' : 'hidden'}`}>
         <PivotPanel
           turn={activeTurn}
           fields={fields.flatMap(g => g.fields)}
