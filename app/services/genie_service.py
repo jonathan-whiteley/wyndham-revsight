@@ -1,6 +1,7 @@
 """Genie service: routes questions to the Genie agent for a data model (agents.yaml), as the viewer."""
 
 import logging
+import re
 from typing import Optional, Dict, Any, List
 from databricks.sdk.service.dashboards import GenieFeedbackRating
 from config import settings
@@ -15,6 +16,12 @@ MAX_ROWS = 5000
 CACHE_MAX = 200
 # Genie returns an empty body (no statement_response) once a stored query result has expired.
 EXPIRED = "expired"
+# Genie appends "[Query Result](https://<host>/genie/rooms/...)" pointing into its own UI; viewers of the app don't need it.
+GENIE_LINK = re.compile(r"\s*\[[^\]]*\]\([^)\s]*/genie/rooms/[^)\s]*\)")
+
+
+def clean_text(text: str) -> str:
+    return GENIE_LINK.sub("", text).strip()
 
 
 class GenieService:
@@ -90,7 +97,7 @@ class GenieService:
         for a in m.attachments or []:
             text, query, sq = getattr(a, 'text', None), getattr(a, 'query', None), getattr(a, 'suggested_questions', None)
             if text and getattr(text, 'content', None):
-                texts.append(text.content)
+                texts.append(clean_text(text.content))
             if query and query_att is None:
                 query_att = a
             if sq and getattr(sq, 'questions', None):
