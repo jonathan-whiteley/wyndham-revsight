@@ -28,7 +28,9 @@
 
 | Screen | What you get |
 |---|---|
-| **Explorer** | Start from the Genie agent's own sample questions, or ask in plain English, then click any field to add a breakout. Genie writes the SQL against a governed metric view. The pivot panel re-shapes results without re-querying (drag fields in; ones the answer doesn't have yet are fetched by Genie), and one click exports a native Excel pivot. Tables come first; the chart view picks a chart type from the result's shape. Thumbs up/down and comments go to the Genie agent's feedback, recorded as the viewer. |
+| **Home** | Ask in plain English or start from one of the agent's sample questions. **Recent** lists your latest Genie conversations across every agent; **Favorites** keeps the ones you starred (stored in your browser). |
+| **Explorer** | Genie writes the SQL against a governed metric view and the answer comes back as a table. Check fields on the left (or drag them into a pivot zone) to queue several at once, then press **Go**: one Genie question fetches them all and each lands in its pivot zone. The pivot re-shapes results without re-querying, and one click exports a native Excel pivot. The chart view picks a chart type from the result's shape. Thumbs up/down and comments go to the Genie agent's feedback, recorded as the viewer. |
+| **Past conversations** | The clock icon lists every conversation you've had with the app's agents, newest first (read from Genie as you; the app stores none). Open one to resume it: follow-ups continue the same Genie conversation. Answers whose stored results have expired get a **Re-run query** button. |
 
 The demo ships two Genie agents: **NT Performance** (daily occupancy, ADR, RevPAR) and **STR Comp Set** (weekly RGI, MPI, ARI). Each knows the Wyndham glossary and refuses joins that don't make sense (for example booking channel by comp set). To point the app at **your own Genie agents and metric views**, see [Use your own Genie agent](#own-agent).
 
@@ -56,6 +58,7 @@ flowchart LR
 |---|---|
 | Agent name in the picker and thread | The Genie agent's title |
 | Home-screen starter questions | The agent's first 3 sample questions (its Common questions) |
+| Recent and Past conversations | The viewer's own Genie conversations with each agent |
 | Field list (measures and dimensions, with descriptions) | The metric view's columns in Unity Catalog |
 | "Data as of" | The latest value of the metric view's first date dimension (needs `warehouse_id`) |
 
@@ -327,6 +330,8 @@ set -a; source config.env; set +a; python3 setup/genie/acceptance.py
 | Sign-in loops back with `access_denied` and `Scopes 'sql:read:restricted-query' are not assigned` | `sql:read` and `sql:restricted-query` can't be combined. Keep the scopes in `setup/user_api_scopes.json`. |
 | Agent picker shows "You can't open this Genie agent yet" | The viewer needs at least `CAN VIEW` on the agent. No redeploy needed. |
 | Field list is empty | The viewer can't see the metric view (`USE CATALOG`, `USE SCHEMA`, `SELECT`), or `metric_view` in `app/agents.yaml` is wrong. `databricks apps logs <APP_NAME>` shows the error. |
+| A reopened answer says its results have expired | Genie keeps each answer's query result for a few weeks. **Re-run query** runs the same SQL again on the agent's warehouse (the latest answer in a conversation re-runs on its own). |
+| Favorites are missing on another laptop or browser | Favorites are kept in the browser (Genie has no pin API, and this needs no extra grants). Recent and Past conversations come from Genie and follow you everywhere. |
 | No starter questions on the home screen | The agent has no sample questions. Add some under the agent's **Common questions** (demo: `setup/genie/build_agents.py`). |
 | "Data as of" is missing | `warehouse_id` isn't set, or the metric view has no date dimension (set `date_field` for the agent). |
 | The SQL time chip says "SQL time n/a" for some viewers | Query history shows a run only to its owner or to people with `CAN VIEW` on its warehouse. Give those viewers `CAN VIEW` on the Genie agent's warehouse. |
