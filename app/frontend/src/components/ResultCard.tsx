@@ -86,7 +86,7 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
             </p>
           )}
           {/* Genie's text summary only when there's no table (clarifying questions, text-only answers). */}
-          {r.text && !hasRows && !turn.loadingRows && !r.expired && (
+          {r.text && !hasRows && !turn.loadingRows && (
             <div className="rounded-xl bg-wyndham-blue/5 border border-wyndham-blue/10 p-4 text-sm leading-relaxed">
               <div className="flex items-center gap-2 text-wyndham-blue font-medium mb-1.5">
                 <Sparkles className="w-4 h-4" />
@@ -114,7 +114,10 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
           )}
           {!hasRows && !turn.loadingRows && r.expired && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-secondary border border-gray-100 p-4 text-sm">
-              <span className="text-text-secondary">This answer's results have expired. Re-run its SQL to see the table again.</span>
+              <span className="text-text-secondary">
+                This answer's results have expired. Re-run its SQL to see the table again.
+                {r.error && <span className="block text-amber-700 mt-1">{r.error}</span>}
+              </span>
               {onRerun && (
                 <button onClick={onRerun} className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl bg-wyndham-blue text-white">
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -122,6 +125,11 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
                 </button>
               )}
             </div>
+          )}
+
+          {/* A reopened table that couldn't load (not expired): say why. */}
+          {!hasRows && !turn.loadingRows && !r.expired && r.has_query && r.error && turn.status === 'done' && (
+            <p className="text-sm text-amber-700">{r.error}</p>
           )}
 
           {hasRows && (

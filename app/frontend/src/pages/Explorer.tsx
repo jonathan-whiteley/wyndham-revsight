@@ -88,10 +88,19 @@ export default function Explorer({
   // If the re-query fails or returns no table, drop the waiting placeholders instead of spinning forever.
   const last = turns[turns.length - 1];
   useEffect(() => {
-    if (last && last.status !== 'pending' && !(last.status === 'done' && last.result?.columns.length) && placements.length) {
+    if (last && last.status !== 'pending' && !last.loadingRows && !(last.status === 'done' && last.result?.columns.length) && placements.length) {
       setPlacements(s => ({ ...s, [model]: [] }));
     }
-  }, [last?.id, last?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [last?.id, last?.status, last?.loadingRows]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A past conversation replaced this model's thread: fields queued or placed for the old one no longer apply.
+  const restoredAt = genie.threads[model]?.restoredAt;
+  useEffect(() => {
+    if (!restoredAt) return;
+    setQueued(s => ({ ...s, [model]: [] }));
+    setPlacements(s => ({ ...s, [model]: [] }));
+    setActiveTurnId(s => ({ ...s, [model]: null }));
+  }, [restoredAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -127,15 +136,18 @@ export default function Explorer({
     if (busy) return;
     const text = question.trim();
     if (!queued.length) return send(text);
-    // Fields the shown answer already has don't need Genie; they're just placed.
-    const cols = activeTurn?.result?.columns || [];
-    const missing = queued.filter(q => !matchColumn(cols, q.field.name, q.field.label)).map(q => q.field);
+    // Every queued field is already in the answer the pivot shows: no query, they're just placed.
+    const shown = activeTurn?.result?.columns || [];
+    const allShown = queued.every(q => matchColumn(shown, q.field.name, q.field.label));
     setPlacements(s => ({ ...s, [model]: queued }));
     setQueue(() => []);
-    if (!missing.length && !text) return;
-    const batch = missing.length
-      ? batchQuestion(missing, turns.length > 0 || !!text, { measure: current?.starter_measure, dimension: current?.starter_dimension })
-      : '';
+    if (allShown && !text) return;
+    // A follow-up's answer replaces the last one, so name every queued field, even ones that answer already had.
+    const batch = batchQuestion(
+      queued.map(q => q.field),
+      turns.length > 0 || !!text,
+      { measure: current?.starter_measure, dimension: current?.starter_dimension },
+    );
     send([text.replace(/[.\s]+$/, ''), batch].filter(Boolean).join('. '));
   };
 
