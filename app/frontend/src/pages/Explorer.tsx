@@ -1,17 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, GitBranch, Layers, Loader2, MessageSquareText, RotateCcw, Sparkles } from 'lucide-react';
-import { apiClient, FieldGroup, Model, ModelKey } from '../lib/api';
+import { ArrowUp, Check, ChevronDown, GitBranch, Layers, Loader2, MessageSquareText, Play, RotateCcw, Sparkles, X } from 'lucide-react';
+import { apiClient, Field, FieldGroup, Model, ModelKey } from '../lib/api';
 import { GenieThreads } from '../lib/genie';
 import { downloadXlsx } from '../lib/export';
 import { readCache, writeCache } from '../lib/cache';
+import { batchQuestion } from '../lib/batch';
 import ResultCard from '../components/ResultCard';
-import PivotPanel, { Placement } from '../components/PivotPanel';
-
-/** First question when the thread is empty and a field chip is clicked; agents.yaml can override per agent. */
-const STARTER = {
-  measure: '{label} by month for the last 12 months',
-  dimension: 'Key measures by {label} for the latest month',
-};
+import PivotPanel, { matchColumn, Placement } from '../components/PivotPanel';
 
 interface Props {
   model: ModelKey;
@@ -31,10 +26,13 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
   const [samples, setSamples] = useState<string[]>([]);
   const [activeTurnId, setActiveTurnId] = useState<Record<ModelKey, string | null>>({});
   const [placementsByModel, setPlacements] = useState<Record<ModelKey, Placement[]>>({});
+  // Fields checked in the rail or dropped in the pivot, waiting for Go (one Genie query for all of them).
+  const [queuedByModel, setQueued] = useState<Record<ModelKey, Placement[]>>({});
   const bottom = useRef<HTMLDivElement>(null);
 
   const turns = genie.threads[model]?.turns || [];
   const placements = placementsByModel[model] || [];
+  const queued = queuedByModel[model] || [];
   const current = models.find(m => m.key === model);
   const other = models.find(m => m.key !== model);
   const busy = turns.some(t => t.status === 'pending');
@@ -93,21 +91,34 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
     genie.ask(model, model, text);
   };
 
+  const setQueue = (fn: (q: Placement[]) => Placement[]) => setQueued(s => ({ ...s, [model]: fn(s[model] || []) }));
+  const isQueued = (name: string) => queued.some(q => q.field.name === name);
+  // Clicking a rail chip checks it on or off; nothing runs until Go.
+  const toggleField = (f: Field) => setQueue(q => (q.some(x => x.field.name === f.name) ? q.filter(x => x.field.name !== f.name) : [...q, { field: f }]));
+  // Dropping into a pivot zone queues it for that zone (re-dropping moves it).
+  const queueField = (p: Placement) => setQueue(q => [...q.filter(x => x.field.name !== p.field.name), p]);
+  const unqueueField = (name: string) => setQueue(q => q.filter(x => x.field.name !== name));
+
+  /** Go: one Genie question for every queued field (plus anything typed); the pivot places each field when it lands. */
+  const go = () => {
+    if (busy) return;
+    const text = question.trim();
+    if (!queued.length) return send(text);
+    // Fields the shown answer already has don't need Genie; they're just placed.
+    const cols = activeTurn?.result?.columns || [];
+    const missing = queued.filter(q => !matchColumn(cols, q.field.name, q.field.label)).map(q => q.field);
+    setPlacements(s => ({ ...s, [model]: queued }));
+    setQueue(() => []);
+    if (!missing.length && !text) return;
+    const batch = missing.length
+      ? batchQuestion(missing, turns.length > 0 || !!text, { measure: current?.starter_measure, dimension: current?.starter_dimension })
+      : '';
+    send([text.replace(/[.\s]+$/, ''), batch].filter(Boolean).join('. '));
+  };
+
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!busy) send(question);
-  };
-
-  const onFieldClick = (label: string, kind: string, followup: string) => {
-    if (busy) return;
-    const starter = (kind === 'measure' ? current?.starter_measure : current?.starter_dimension) || STARTER[kind === 'measure' ? 'measure' : 'dimension'];
-    send((turns.length ? followup : starter).replace('{label}', turns.length || kind !== 'measure' ? label.toLowerCase() : label));
-  };
-
-  // Dropped into the pivot but not in the answer yet: same question as clicking the chip, remembered for placement.
-  const onRequestField = (p: Placement) => {
-    setPlacements(s => ({ ...s, [model]: [...(s[model] || []).filter(x => x.field.name !== p.field.name), p] }));
-    onFieldClick(p.field.label, p.field.kind, p.field.followup);
+    go();
   };
 
   return (
@@ -149,7 +160,7 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
           )}
 
           <h3 className="font-semibold text-sm mb-1">Fields</h3>
-          <p className="text-[11px] text-text-tertiary mb-3">Click to ask Genie for the breakout, or drag into a pivot zone.</p>
+          <p className="text-[11px] text-text-tertiary mb-3">Check fields (or drag them into a pivot zone), then press Go to fetch them in one query.</p>
           {!fields.length && fieldsState.loading && (
             <p className="flex items-center gap-1.5 text-[11px] text-text-tertiary mb-4">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -163,25 +174,27 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
             <div key={g.label} className="mb-4">
               <p className="text-[11px] font-medium text-text-tertiary uppercase tracking-wide mb-1.5">{g.label}</p>
               <div className="flex flex-wrap gap-1.5">
-                {g.fields.map(f => (
-                  <button
-                    key={f.name}
-                    draggable
-                    onDragStart={e => e.dataTransfer.setData('text/column', f.name)}
-                    onClick={() => onFieldClick(f.label, f.kind, f.followup)}
-                    disabled={busy}
-                    title={[f.description, turns.length ? f.followup.replace('{label}', f.label.toLowerCase()) : 'Start an analysis with this field']
-                      .filter(Boolean)
-                      .join('\n')}
-                    className={`chip text-xs px-2.5 py-1 rounded-lg transition-colors disabled:opacity-50 ${
-                      f.kind === 'measure'
-                        ? 'bg-wyndham-navy text-white hover:bg-wyndham-blue-dark'
-                        : 'bg-wyndham-blue/10 text-wyndham-blue hover:bg-wyndham-blue hover:text-white'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+                {g.fields.map(f => {
+                  const on = isQueued(f.name);
+                  return (
+                    <button
+                      key={f.name}
+                      draggable
+                      onDragStart={e => e.dataTransfer.setData('text/column', f.name)}
+                      onClick={() => toggleField(f)}
+                      aria-pressed={on}
+                      title={[f.description, on ? 'Queued: click to remove' : 'Click to queue; press Go to fetch'].filter(Boolean).join('\n')}
+                      className={`chip text-xs px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 ${
+                        f.kind === 'measure'
+                          ? 'bg-wyndham-navy text-white hover:bg-wyndham-blue-dark'
+                          : 'bg-wyndham-blue/10 text-wyndham-blue hover:bg-wyndham-blue hover:text-white'
+                      } ${on ? 'ring-2 ring-offset-1 ring-wyndham-blue' : ''}`}
+                    >
+                      {on && <Check className="w-3 h-3" />}
+                      {f.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -210,7 +223,7 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
             </div>
             <h2 className="text-lg font-semibold">Build a report from scratch</h2>
             <p className="text-sm text-text-secondary mt-1 mb-5">
-              Ask in plain English, then click any field on the left to add a breakout.
+              Ask in plain English, or check fields on the left and press Go to build the report in one query.
               {current?.metric_view && (
                 <>
                   {' '}
@@ -262,35 +275,66 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
         <div ref={bottom} />
         {/* Composer: sticky at the bottom of the thread column, so it never covers the side panels */}
         <div className="sticky bottom-0 z-40 mt-auto pt-3 pb-4 bg-gradient-to-t from-surface-secondary via-surface-secondary">
-          <form onSubmit={onSubmit} className="bg-white rounded-2xl border border-gray-100 shadow-medium p-3 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl wyndham-gradient flex items-center justify-center">
-              <Sparkles className="w-4 h-4 text-white" />
-            </div>
-            <input
-              value={question}
-              onChange={e => setQuestion(e.target.value)}
-              placeholder={
-                turns.length ? `Ask ${current?.agent_name || 'Genie'} a follow-up, or click a field…` : `Ask ${current?.agent_name || 'Genie'} a question…`
-              }
-              className="flex-1 text-sm outline-none placeholder:text-text-tertiary"
-            />
-            {turns.length > 0 && (
-              <button
-                type="button"
-                onClick={() => genie.reset(model)}
-                className="text-xs px-3 py-2 rounded-xl text-text-secondary hover:bg-gray-100 flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                New analysis
-              </button>
+          <form onSubmit={onSubmit} className="bg-white rounded-2xl border border-gray-100 shadow-medium p-3">
+            {queued.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 mb-3 pb-3 border-b border-gray-100 text-xs">
+                <span className="text-text-tertiary mr-1">Queued for Go:</span>
+                {queued.map(q => (
+                  <span key={q.field.name} className="px-2 py-0.5 rounded-lg border border-dashed border-wyndham-blue/50 text-wyndham-blue flex items-center gap-1">
+                    {q.field.label}
+                    {q.zone && <span className="text-text-tertiary">→ {q.zone === 'cols' ? 'Columns' : q.zone === 'rows' ? 'Rows' : 'Values'}</span>}
+                    <button type="button" onClick={() => unqueueField(q.field.name)} aria-label={`Remove ${q.field.label}`}>
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                <button type="button" onClick={() => setQueue(() => [])} className="ml-auto text-text-tertiary hover:text-text-primary">
+                  Clear
+                </button>
+              </div>
             )}
-            <button
-              type="submit"
-              disabled={busy || !question.trim()}
-              className="w-9 h-9 rounded-xl bg-wyndham-blue text-white flex items-center justify-center disabled:opacity-50"
-            >
-              <ArrowUp className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl wyndham-gradient flex items-center justify-center">
+                <Sparkles className="w-4 h-4 text-white" />
+              </div>
+              <input
+                value={question}
+                onChange={e => setQuestion(e.target.value)}
+                placeholder={
+                  turns.length ? `Ask ${current?.agent_name || 'Genie'} a follow-up, or check fields and press Go…` : `Ask ${current?.agent_name || 'Genie'} a question…`
+                }
+                className="flex-1 text-sm outline-none placeholder:text-text-tertiary"
+              />
+              {turns.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => genie.reset(model)}
+                  className="text-xs px-3 py-2 rounded-xl text-text-secondary hover:bg-gray-100 flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  New analysis
+                </button>
+              )}
+              {queued.length > 0 ? (
+                <button
+                  type="submit"
+                  disabled={busy}
+                  title={busy ? 'Genie is still answering' : 'Ask Genie for every queued field in one query'}
+                  className="h-9 px-4 rounded-xl bg-wyndham-blue text-white text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Go ({queued.length})
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={busy || !question.trim()}
+                  className="w-9 h-9 rounded-xl bg-wyndham-blue text-white flex items-center justify-center disabled:opacity-50"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </form>
         </div>
       </div>
@@ -301,8 +345,11 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
           turn={activeTurn}
           fields={fields.flatMap(g => g.fields)}
           busy={busy}
+          queued={queued}
+          onQueueField={queueField}
+          onUnqueueField={unqueueField}
+          onGo={go}
           placements={placements}
-          onRequestField={onRequestField}
           onPlacementsApplied={() => setPlacements(s => ({ ...s, [model]: [] }))}
           onExport={pivot => (activeTurn ? downloadXlsx(activeTurn, current?.agent_name || 'Genie', dataAsOf, pivot, current?.metric_view) : Promise.resolve())}
         />
