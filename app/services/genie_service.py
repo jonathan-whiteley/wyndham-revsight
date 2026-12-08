@@ -13,6 +13,8 @@ TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "QUERY_RESULT_EXPIRED"}
 QUERYING = {"SUBMITTED", "FILTERING_CONTEXT", "EXECUTING_QUERY", "PENDING_WAREHOUSE", "FETCHING_METADATA"}
 MAX_ROWS = 5000
 CACHE_MAX = 200
+# Genie returns an empty body (no statement_response) once a stored query result has expired.
+EXPIRED = "expired"
 
 
 class GenieService:
@@ -47,8 +49,10 @@ class GenieService:
         res = user_auth.workspace_client().genie.get_message_attachment_query_result(
             space_id=space_id, conversation_id=conversation_id, message_id=message_id, attachment_id=att.attachment_id,
         ).statement_response
-        if not res or not res.manifest or not res.manifest.schema or not res.result:
-            return None  # SQL not finished yet
+        if not res:
+            return EXPIRED
+        if not res.manifest or not res.manifest.schema or not res.result:
+            return None  # SQL not finished yet (or a re-run is still going)
         cols = res.manifest.schema.columns or []
         rows = res.result.data_array or []
         out = {
@@ -68,10 +72,15 @@ class GenieService:
         is still writing its summary (partial=True), so the table can render ~10s before the text."""
         space_id = self._space(model)
         m = user_auth.workspace_client().genie.get_message(space_id=space_id, conversation_id=conversation_id, message_id=message_id)
+        return self._shape(space_id, conversation_id, message_id, m, fetch_rows=True)
+
+    def _shape(self, space_id: str, conversation_id: str, message_id: str, m, fetch_rows: bool) -> Dict[str, Any]:
+        """A Genie message as the UI's answer shape. fetch_rows=False skips the query result (history list)."""
         status = m.status.value if hasattr(m.status, "value") else str(m.status)
         out: Dict[str, Any] = {
             "status": status, "partial": status not in TERMINAL, "text": "", "sql": "", "description": "", "columns": [], "rows": [],
             "row_count": 0, "truncated": False, "suggested_questions": [], "statement_id": None, "error": None,
+            "has_query": False, "expired": False,
         }
         if m.error and status in TERMINAL:
             out["error"] = getattr(m.error, "error", None) or str(m.error)
@@ -91,15 +100,18 @@ class GenieService:
 
         if query_att:
             q = query_att.query
+            out["has_query"] = True
             out["sql"] = q.query or ""
             out["description"] = q.description or ""
             out["statement_id"] = getattr(q, "statement_id", None)
             if status in TERMINAL and not out["text"] and q.description:
                 out["text"] = q.description
-            if status == "COMPLETED" or (status not in TERMINAL and status not in QUERYING):
+            if fetch_rows and (status == "COMPLETED" or (status not in TERMINAL and status not in QUERYING)):
                 try:
                     res = self._fetch_result(space_id, conversation_id, message_id, query_att)
-                    if res:
+                    if res == EXPIRED:
+                        out["expired"] = status == "COMPLETED"
+                    elif res:
                         out.update(res)
                         out["statement_id"] = res["statement_id"] or out["statement_id"]
                 except Exception as e:
@@ -107,6 +119,53 @@ class GenieService:
                         logger.warning(f"Query result fetch failed: {e}")
                         out["error"] = out["error"] or f"Could not fetch query result: {e}"
         return out
+
+    def list_conversations(self, model: str, page_token: Optional[str] = None) -> Dict[str, Any]:
+        """The viewer's own conversations with this agent, newest first (Genie keeps them; the app stores nothing)."""
+        r = user_auth.workspace_client().genie.list_conversations(space_id=self._space(model), page_size=30, page_token=page_token or None)
+        return {
+            "conversations": [
+                {"conversation_id": c.conversation_id, "title": c.title or "", "created": int(c.created_timestamp or 0)}
+                for c in r.conversations or []
+            ],
+            "next_page_token": r.next_page_token or None,
+        }
+
+    def get_conversation(self, model: str, conversation_id: str) -> Dict[str, Any]:
+        """Every message in a conversation, oldest first, without rows (the UI fetches each table on its own)."""
+        space_id = self._space(model)
+        client = user_auth.workspace_client()
+        msgs, token = [], None
+        while True:
+            r = client.genie.list_conversation_messages(space_id=space_id, conversation_id=conversation_id, page_size=100, page_token=token)
+            msgs.extend(r.messages or [])
+            token = r.next_page_token
+            if not token:
+                break
+        msgs.sort(key=lambda m: m.created_timestamp or 0)
+        turns = []
+        for m in msgs:
+            mid = m.message_id or m.id
+            turns.append({
+                "message_id": mid,
+                "question": m.content or "",
+                "created": int(m.created_timestamp or 0),
+                "result": self._shape(space_id, conversation_id, mid, m, fetch_rows=False),
+            })
+        return {"conversation_id": conversation_id, "turns": turns}
+
+    def rerun(self, model: str, conversation_id: str, message_id: str) -> Dict[str, Any]:
+        """Re-run an answer's SQL when its stored result has expired; poll get_message for the rows."""
+        space_id = self._space(model)
+        client = user_auth.workspace_client()
+        m = client.genie.get_message(space_id=space_id, conversation_id=conversation_id, message_id=message_id)
+        att = next((a for a in m.attachments or [] if getattr(a, "query", None)), None)
+        if not att:
+            raise ValueError("This answer has no query to re-run.")
+        res = client.genie.execute_message_attachment_query(
+            space_id=space_id, conversation_id=conversation_id, message_id=message_id, attachment_id=att.attachment_id,
+        ).statement_response
+        return {"statement_id": getattr(res, "statement_id", None)}
 
 
 genie_service = GenieService()

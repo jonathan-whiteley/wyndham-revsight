@@ -18,6 +18,8 @@ export interface Turn {
   /** Genie ids for this answer, needed to send feedback on it. */
   conversationId?: string;
   messageId?: string;
+  /** Reopened from history: its table is being fetched or re-run. */
+  loadingRows?: boolean;
 }
 
 interface ThreadState {
@@ -94,7 +96,80 @@ export function useGenieThreads() {
     setThreads(prev => ({ ...prev, [key]: { turns: [] } }));
   }, []);
 
-  return { threads, ask, reset };
+  /** Poll a re-run until its rows land (or Genie says the result is gone again). */
+  const pollRows = useCallback(
+    async (key: ThreadKey, model: ModelKey, conversationId: string, id: string) => {
+      const started = Date.now();
+      let delay = POLL_FIRST_MS;
+      while (Date.now() - started < TIMEOUT_MS) {
+        await new Promise(r => setTimeout(r, delay));
+        delay = Math.min(POLL_MAX_MS, delay * POLL_GROWTH);
+        try {
+          const m = await apiClient.getGenieMessage(model, conversationId, id);
+          if (m.columns.length || m.expired) return update(key, id, { result: m, loadingRows: false });
+        } catch {
+          /* transient: keep polling */
+        }
+      }
+      update(key, id, { loadingRows: false });
+    },
+    [update],
+  );
+
+  /** Re-run an answer's SQL whose stored rows expired, then fetch the fresh table. */
+  const rerun = useCallback(
+    async (key: ThreadKey, turn: Turn) => {
+      if (!turn.conversationId || !turn.messageId) return;
+      update(key, turn.id, { loadingRows: true, result: turn.result });
+      try {
+        await apiClient.rerunQuery(turn.model, turn.conversationId, turn.messageId);
+        await pollRows(key, turn.model, turn.conversationId, turn.messageId);
+      } catch (e) {
+        update(key, turn.id, { loadingRows: false, result: turn.result && { ...turn.result, error: e instanceof Error ? e.message : String(e) } });
+      }
+    },
+    [update, pollRows],
+  );
+
+  /**
+   * Reopen a past conversation as this model's live thread: questions, text and SQL at once, then each table.
+   * Follow-ups continue the same Genie conversation. The latest table re-runs by itself if it expired, so the pivot has data.
+   */
+  const restore = useCallback(
+    async (key: ThreadKey, model: ModelKey, conversationId: string) => {
+      const { turns: stored } = await apiClient.getConversation(model, conversationId);
+      const turns: Turn[] = stored.map(t => ({
+        id: t.message_id,
+        question: t.question,
+        model,
+        status: t.result.status === 'COMPLETED' ? 'done' : 'error',
+        startedAt: t.created,
+        result: t.result,
+        error: t.result.status === 'COMPLETED' ? undefined : t.result.error || `Genie returned ${t.result.status}`,
+        conversationId,
+        messageId: t.message_id,
+        loadingRows: t.result.status === 'COMPLETED' && !!t.result.has_query,
+      }));
+      setThreads(prev => ({ ...prev, [key]: { turns, conversationId } }));
+      // Resolve now (the thread is on screen); tables fill in as they arrive.
+      const withTables = turns.filter(t => t.loadingRows);
+      const latest = withTables[withTables.length - 1];
+      void Promise.all(
+        withTables.map(async t => {
+          try {
+            const m = await apiClient.getGenieMessage(model, conversationId, t.id);
+            if (m.expired && t === latest) return rerun(key, { ...t, result: m });
+            update(key, t.id, { result: m, loadingRows: false });
+          } catch {
+            update(key, t.id, { loadingRows: false });
+          }
+        }),
+      );
+    },
+    [update, rerun],
+  );
+
+  return { threads, ask, reset, restore, rerun };
 }
 
 export type GenieThreads = ReturnType<typeof useGenieThreads>;

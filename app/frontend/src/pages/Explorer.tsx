@@ -270,6 +270,7 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
                 setPlacements(s => ({ ...s, [model]: [] }));
               }}
               onExport={() => downloadXlsx(t, current?.agent_name || 'Genie', dataAsOf, null, current?.metric_view)}
+              onRerun={() => genie.rerun(model, t)}
             />
           </div>
         ))}

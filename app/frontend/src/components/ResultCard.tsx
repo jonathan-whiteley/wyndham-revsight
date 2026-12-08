@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, ArrowRightLeft, BarChart3, Check, Code2, Copy, Download, Grid3x3, Loader2, Sparkles, Table2 } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, BarChart3, Check, Code2, Copy, Download, Grid3x3, Loader2, RotateCcw, Sparkles, Table2 } from 'lucide-react';
 import { Turn } from '../lib/genie';
 import Feedback from './Feedback';
 import Markdown from './Markdown';
@@ -18,11 +18,13 @@ interface Props {
   onSwitchModel?: (q: string) => void;
   onPivot?: () => void;
   onExport: () => void;
+  /** Re-run the SQL of a reopened answer whose stored rows expired. */
+  onRerun?: () => void;
 }
 
 const SWITCH_HINT = /(switch the data model|STR Comp Set \(weekly\)|NT Performance \(daily\))/i;
 
-export default function ResultCard({ turn, index, agentName, active, manyTables, otherModelLabel, onSwitchModel, onPivot, onExport }: Props) {
+export default function ResultCard({ turn, index, agentName, active, manyTables, otherModelLabel, onSwitchModel, onPivot, onExport, onRerun }: Props) {
   const [view, setView] = useState<'table' | 'chart'>('table');
   const [copied, setCopied] = useState(false);
   const r = turn.result;
@@ -88,6 +90,24 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
               <ArrowRightLeft className="w-4 h-4" />
               Switch to {otherModelLabel} and ask again
             </button>
+          )}
+
+          {!hasRows && turn.loadingRows && (
+            <div className="flex items-center gap-3 rounded-xl bg-wyndham-blue/5 border border-wyndham-blue/10 p-4 text-sm text-wyndham-blue">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              {r.expired ? 'Re-running the query…' : 'Loading the results…'}
+            </div>
+          )}
+          {!hasRows && !turn.loadingRows && r.expired && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-secondary border border-gray-100 p-4 text-sm">
+              <span className="text-text-secondary">This answer's results have expired. Re-run its SQL to see the table again.</span>
+              {onRerun && (
+                <button onClick={onRerun} className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl bg-wyndham-blue text-white">
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Re-run query
+                </button>
+              )}
+            </div>
           )}
 
           {hasRows && (
