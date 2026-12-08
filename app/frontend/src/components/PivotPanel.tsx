@@ -7,11 +7,13 @@ import { columnKind, formatValue, isNumericKind, prettyLabel } from '../lib/form
 
 export type Zone = 'rows' | 'cols' | 'values';
 
-/** A field headed for the pivot. No zone: it was checked in the field rail, so it goes where its kind fits. */
+/** A field headed for a pivot zone: dropped there, or checked in the field rail (measures to Values, dimensions to Rows). */
 export interface Placement {
   field: Field;
-  zone?: Zone;
+  zone: Zone;
 }
+
+export const railZone = (f: Field): Zone => (f.kind === 'measure' ? 'values' : 'rows');
 
 interface Props {
   turn: Turn | null;
@@ -50,17 +52,14 @@ export function matchColumn(columns: { name: string }[], name: string, label = '
 const autoZone = (name: string, type?: string): Zone =>
   isNumericKind(columnKind(name, type)) && !/^(year|quarter)$/.test(name) ? 'values' : 'rows';
 
-/** Put each placement's column into its zone; a checked field (no zone) only lands if it isn't placed yet. */
+/** Put each placement's column into its zone (moving it if it's elsewhere). */
 function applyPlacements(spec: PivotSpec, columns: { name: string; type: string }[], placements: Placement[]): PivotSpec {
   const next = { ...spec, rows: [...spec.rows], cols: [...spec.cols], values: [...spec.values] };
   for (const p of placements) {
     const col = matchColumn(columns, p.field.name, p.field.label);
     if (!col) continue;
-    const zones: Zone[] = ['rows', 'cols', 'values'];
-    if (!p.zone && zones.some(z => next[z].includes(col))) continue;
-    const zone = p.zone || autoZone(col, columns.find(c => c.name === col)?.type);
-    zones.forEach(z => (next[z] = next[z].filter(x => x !== col)));
-    next[zone] = [...next[zone], col];
+    (['rows', 'cols', 'values'] as Zone[]).forEach(z => (next[z] = next[z].filter(x => x !== col)));
+    next[p.zone] = [...next[p.zone], col];
   }
   return next;
 }
@@ -210,7 +209,13 @@ export default function PivotPanel({
           </span>
         ))}
         {queued.filter(p => p.zone === zone).map(p => (
-          <span key={p.field.name} title="Queued: press Go to fetch it" className="px-2.5 py-1 rounded-lg border border-dashed border-gray-300 text-text-secondary flex items-center gap-1">
+          <span
+            key={p.field.name}
+            draggable
+            onDragStart={e => e.dataTransfer.setData('text/column', p.field.name)}
+            title="Queued: press Go to fetch it, or drag it to another zone"
+            className="px-2.5 py-1 rounded-lg border border-dashed border-wyndham-blue/60 text-wyndham-blue bg-white flex items-center gap-1 cursor-grab"
+          >
             {p.field.label}
             <button onClick={() => onUnqueueField(p.field.name)} aria-label={`Remove ${p.field.label}`}>
               <X className="w-3 h-3" />

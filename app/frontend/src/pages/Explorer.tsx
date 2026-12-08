@@ -6,7 +6,7 @@ import { downloadXlsx } from '../lib/export';
 import { readCache, writeCache } from '../lib/cache';
 import { batchQuestion } from '../lib/batch';
 import ResultCard from '../components/ResultCard';
-import PivotPanel, { matchColumn, Placement } from '../components/PivotPanel';
+import PivotPanel, { matchColumn, Placement, railZone } from '../components/PivotPanel';
 
 interface Props {
   model: ModelKey;
@@ -93,8 +93,9 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
 
   const setQueue = (fn: (q: Placement[]) => Placement[]) => setQueued(s => ({ ...s, [model]: fn(s[model] || []) }));
   const isQueued = (name: string) => queued.some(q => q.field.name === name);
-  // Clicking a rail chip checks it on or off; nothing runs until Go.
-  const toggleField = (f: Field) => setQueue(q => (q.some(x => x.field.name === f.name) ? q.filter(x => x.field.name !== f.name) : [...q, { field: f }]));
+  // Clicking a rail chip checks it on or off and shows it queued in its pivot zone; nothing runs until Go.
+  const toggleField = (f: Field) =>
+    setQueue(q => (q.some(x => x.field.name === f.name) ? q.filter(x => x.field.name !== f.name) : [...q, { field: f, zone: railZone(f) }]));
   // Dropping into a pivot zone queues it for that zone (re-dropping moves it).
   const queueField = (p: Placement) => setQueue(q => [...q.filter(x => x.field.name !== p.field.name), p]);
   const unqueueField = (name: string) => setQueue(q => q.filter(x => x.field.name !== name));
@@ -282,7 +283,7 @@ export default function Explorer({ model, models, onModelChange, genie, dataAsOf
                 {queued.map(q => (
                   <span key={q.field.name} className="px-2 py-0.5 rounded-lg border border-dashed border-wyndham-blue/50 text-wyndham-blue flex items-center gap-1">
                     {q.field.label}
-                    {q.zone && <span className="text-text-tertiary">→ {q.zone === 'cols' ? 'Columns' : q.zone === 'rows' ? 'Rows' : 'Values'}</span>}
+                    <span className="text-text-tertiary">→ {q.zone === 'cols' ? 'Columns' : q.zone === 'rows' ? 'Rows' : 'Values'}</span>
                     <button type="button" onClick={() => unqueueField(q.field.name)} aria-label={`Remove ${q.field.label}`}>
                       <X className="w-3 h-3" />
                     </button>
