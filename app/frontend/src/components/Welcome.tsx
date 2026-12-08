@@ -67,7 +67,7 @@ export default function Welcome({ models, samples, onAsk, composer, onOpen, onVi
 
       {samples.length > 0 && (
         <div className="mt-4 px-2 flex flex-col">
-          {samples.slice(0, 4).map(q => (
+          {samples.slice(0, 3).map(q => (
             <button key={q} onClick={() => onAsk(q)} className="flex items-center gap-2.5 py-1.5 text-left text-sm text-text-secondary hover:text-wyndham-blue">
               <Sparkles className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
               {q}
