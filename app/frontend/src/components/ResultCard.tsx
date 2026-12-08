@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, ArrowRightLeft, BarChart3, Check, Code2, Copy, Download, Grid3x3, Loader2, Sparkles, Table2 } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, BarChart3, Check, Code2, Copy, Download, Grid3x3, Loader2, RotateCcw, Sparkles, Star, Table2 } from 'lucide-react';
 import { Turn } from '../lib/genie';
 import Feedback from './Feedback';
 import Markdown from './Markdown';
@@ -18,11 +18,15 @@ interface Props {
   onSwitchModel?: (q: string) => void;
   onPivot?: () => void;
   onExport: () => void;
+  /** Re-run the SQL of a reopened answer whose stored rows expired. */
+  onRerun?: () => void;
+  /** Favorite toggle for the conversation (shown top right). */
+  favorite?: { on: boolean; toggle: () => void };
 }
 
 const SWITCH_HINT = /(switch the data model|STR Comp Set \(weekly\)|NT Performance \(daily\))/i;
 
-export default function ResultCard({ turn, index, agentName, active, manyTables, otherModelLabel, onSwitchModel, onPivot, onExport }: Props) {
+export default function ResultCard({ turn, index, agentName, active, manyTables, otherModelLabel, onSwitchModel, onPivot, onExport, onRerun, favorite }: Props) {
   const [view, setView] = useState<'table' | 'chart'>('table');
   const [copied, setCopied] = useState(false);
   const r = turn.result;
@@ -42,7 +46,17 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
     <div className={`bg-white rounded-2xl border shadow-soft p-6 ${active ? 'border-wyndham-blue/30' : 'border-gray-100'}`}>
       <div className="flex items-start gap-3 mb-4">
         <span className="w-6 h-6 shrink-0 rounded-full bg-wyndham-blue text-white flex items-center justify-center text-[11px] mt-0.5">{index}</span>
-        <p className="font-semibold">{turn.question}</p>
+        <p className="font-semibold flex-1">{turn.question}</p>
+        {favorite && (
+          <button
+            onClick={favorite.toggle}
+            title={favorite.on ? 'Remove from Favorites' : 'Add this conversation to Favorites on the home page'}
+            className={`shrink-0 -mt-1 text-xs px-2.5 py-1.5 rounded-lg hover:bg-gray-100 flex items-center gap-1.5 ${favorite.on ? 'text-amber-600' : 'text-text-secondary'}`}
+          >
+            <Star className="w-3.5 h-3.5" fill={favorite.on ? 'currentColor' : 'none'} />
+            {favorite.on ? 'Favorited' : 'Favorite'}
+          </button>
+        )}
       </div>
 
       {turn.status === 'pending' && !hasRows && (
@@ -64,13 +78,15 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
 
       {r && (turn.status === 'done' || hasRows) && (
         <div className="space-y-4">
+          {/* With a table the summary is hidden, so only a small note while Genie finishes (follow-ups wait for it). */}
           {turn.status === 'pending' && (
-            <div className="flex items-center gap-3 rounded-xl bg-wyndham-blue/5 border border-wyndham-blue/10 p-4 text-sm text-wyndham-blue">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Results are in. {agentName} is writing the summary…
-            </div>
+            <p className="flex items-center gap-1.5 text-xs text-text-tertiary">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              {agentName} is finishing up…
+            </p>
           )}
-          {r.text && (
+          {/* Genie's text summary only when there's no table (clarifying questions, text-only answers). */}
+          {r.text && !hasRows && !turn.loadingRows && (
             <div className="rounded-xl bg-wyndham-blue/5 border border-wyndham-blue/10 p-4 text-sm leading-relaxed">
               <div className="flex items-center gap-2 text-wyndham-blue font-medium mb-1.5">
                 <Sparkles className="w-4 h-4" />
@@ -88,6 +104,32 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
               <ArrowRightLeft className="w-4 h-4" />
               Switch to {otherModelLabel} and ask again
             </button>
+          )}
+
+          {!hasRows && turn.loadingRows && (
+            <div className="flex items-center gap-3 rounded-xl bg-wyndham-blue/5 border border-wyndham-blue/10 p-4 text-sm text-wyndham-blue">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              {r.expired ? 'Re-running the query…' : 'Loading the results…'}
+            </div>
+          )}
+          {!hasRows && !turn.loadingRows && r.expired && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-secondary border border-gray-100 p-4 text-sm">
+              <span className="text-text-secondary">
+                This answer's results have expired. Re-run its SQL to see the table again.
+                {r.error && <span className="block text-amber-700 mt-1">{r.error}</span>}
+              </span>
+              {onRerun && (
+                <button onClick={onRerun} className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl bg-wyndham-blue text-white">
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Re-run query
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* A reopened table that couldn't load (not expired): say why. */}
+          {!hasRows && !turn.loadingRows && !r.expired && r.has_query && r.error && turn.status === 'done' && (
+            <p className="text-sm text-amber-700">{r.error}</p>
           )}
 
           {hasRows && (

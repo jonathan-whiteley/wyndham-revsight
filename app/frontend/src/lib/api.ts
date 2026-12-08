@@ -65,6 +65,25 @@ export interface GenieMessage {
   suggested_questions: string[];
   statement_id: string | null;
   error: string | null;
+  /** The answer ran SQL (so it has a table to fetch). */
+  has_query?: boolean;
+  /** Genie no longer holds this answer's rows; re-run its SQL to see them. */
+  expired?: boolean;
+}
+
+export interface ConversationSummary {
+  conversation_id: string;
+  title: string;
+  /** Epoch ms. */
+  created: number;
+}
+
+export interface StoredTurn {
+  message_id: string;
+  question: string;
+  created: number;
+  /** Text, SQL and status; rows come from getGenieMessage. */
+  result: GenieMessage;
 }
 
 export interface PerfMetrics {
@@ -115,6 +134,17 @@ export const apiClient = {
 
   getGenieMessage: (model: ModelKey, conversation_id: string, message_id: string) =>
     fetch(`${API_BASE}/genie/message/${model}/${conversation_id}/${message_id}`).then(r => json<GenieMessage>(r)),
+
+  listConversations: (model: ModelKey, page_token?: string | null) =>
+    fetch(`${API_BASE}/genie/conversations/${model}${page_token ? `?page_token=${encodeURIComponent(page_token)}` : ''}`).then(r =>
+      json<{ conversations: ConversationSummary[]; next_page_token: string | null }>(r),
+    ),
+
+  getConversation: (model: ModelKey, conversation_id: string) =>
+    fetch(`${API_BASE}/genie/conversations/${model}/${conversation_id}`).then(r => json<{ conversation_id: string; turns: StoredTurn[] }>(r)),
+
+  rerunQuery: (model: ModelKey, conversation_id: string, message_id: string) =>
+    fetch(`${API_BASE}/genie/rerun/${model}/${conversation_id}/${message_id}`, { method: 'POST' }).then(r => json<{ statement_id: string | null }>(r)),
 
   sendFeedback: (body: { model: ModelKey; conversation_id: string; message_id: string; rating: FeedbackRating; comment?: string }) =>
     fetch(`${API_BASE}/genie/feedback`, {

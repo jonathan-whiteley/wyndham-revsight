@@ -1,8 +1,8 @@
 import { Fragment, ReactNode } from 'react';
 
-/** Minimal renderer for Genie's answer text: paragraphs, "- " bullets, **bold** and `code`. */
+/** Minimal renderer for Genie's answer text: paragraphs, "- " bullets, **bold** and `code`. Links show as their label. */
 function inline(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+  return text.replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1').split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>;
     if (part.startsWith('`') && part.endsWith('`')) return <code key={i} className="px-1 rounded bg-white/70 text-[0.85em]">{part.slice(1, -1)}</code>;
     return <Fragment key={i}>{part}</Fragment>;

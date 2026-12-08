@@ -4,6 +4,7 @@ import { apiClient, Features, Model, ModelKey } from './lib/api';
 import { readCache, writeCache } from './lib/cache';
 import { useGenieThreads } from './lib/genie';
 import Header from './components/Header';
+import HistoryDrawer from './components/HistoryDrawer';
 import Explorer from './pages/Explorer';
 
 /** ?model= or the last one used; checked against agents.yaml once the models load. */
@@ -19,6 +20,7 @@ function App() {
   const [dataAsOf, setDataAsOf] = useState<{ date: string | null; loading: boolean }>({ date: null, loading: true });
   const [features, setFeatures] = useState<Features>(() => readCache<Features>('features') || { data_as_of: false });
   const [pending, setPending] = useState<{ model: ModelKey; question: string; nonce: number } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const genie = useGenieThreads();
 
   useEffect(() => {
@@ -69,9 +71,25 @@ function App() {
     [changeModel],
   );
 
+  // Resume a past conversation: its data model comes on screen with that conversation as the live thread.
+  const openConversation = useCallback(
+    async (m: ModelKey, conversationId: string) => {
+      await genie.restore(m, m, conversationId);
+      changeModel(m);
+    },
+    [genie, changeModel],
+  );
+
   return (
     <div className="min-h-screen bg-surface-secondary">
-      <Header dataAsOf={features.data_as_of ? dataAsOf : null} />
+      <Header dataAsOf={features.data_as_of ? dataAsOf : null} onHistory={() => setHistoryOpen(true)} />
+      <HistoryDrawer
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        models={models}
+        currentConversation={Object.fromEntries(models.map(m => [m.key, genie.threads[m.key]?.conversationId]))}
+        onOpen={openConversation}
+      />
       <main className="max-w-[1600px] mx-auto px-6 py-6">
         <Explorer
           model={model}
@@ -82,6 +100,8 @@ function App() {
           pending={pending}
           onPendingConsumed={() => setPending(null)}
           onSwitchAndAsk={askIn}
+          onOpenConversation={openConversation}
+          onViewHistory={() => setHistoryOpen(true)}
         />
       </main>
     </div>

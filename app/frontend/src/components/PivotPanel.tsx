@@ -1,5 +1,5 @@
 import { DragEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { FileSpreadsheet, Grid3x3, Loader2, X } from 'lucide-react';
+import { FileSpreadsheet, Grid3x3, Loader2, Play, X } from 'lucide-react';
 import { Turn } from '../lib/genie';
 import { Field } from '../lib/api';
 import { Agg, buildPivot, PivotSpec, PivotTable } from '../lib/pivot';
@@ -7,18 +7,25 @@ import { columnKind, formatValue, isNumericKind, prettyLabel } from '../lib/form
 
 export type Zone = 'rows' | 'cols' | 'values';
 
+/** A field headed for a pivot zone: dropped there, or checked in the field rail (measures to Values, dimensions to Rows). */
 export interface Placement {
   field: Field;
   zone: Zone;
 }
 
+export const railZone = (f: Field): Zone => (f.kind === 'measure' ? 'values' : 'rows');
+
 interface Props {
   turn: Turn | null;
   fields: Field[];
   busy: boolean;
-  /** Fields dropped that the current result doesn't have yet; placed once Genie's re-query lands. */
+  /** Fields waiting for Go: dropped here (or checked in the rail) but not in the current result. */
+  queued: Placement[];
+  onQueueField: (p: Placement) => void;
+  onUnqueueField: (name: string) => void;
+  onGo: () => void;
+  /** Fields sent with Go; placed once Genie's answer lands (or at once if this result already has them). */
   placements: Placement[];
-  onRequestField: (p: Placement) => void;
   onPlacementsApplied: () => void;
   onExport: (pivot: { spec: PivotSpec; table: PivotTable } | null) => Promise<void>;
 }
@@ -42,6 +49,21 @@ export function matchColumn(columns: { name: string }[], name: string, label = '
   return loose[0]?.name || null;
 }
 
+const autoZone = (name: string, type?: string): Zone =>
+  isNumericKind(columnKind(name, type)) && !/^(year|quarter)$/.test(name) ? 'values' : 'rows';
+
+/** Put each placement's column into its zone (moving it if it's elsewhere). */
+function applyPlacements(spec: PivotSpec, columns: { name: string; type: string }[], placements: Placement[]): PivotSpec {
+  const next = { ...spec, rows: [...spec.rows], cols: [...spec.cols], values: [...spec.values] };
+  for (const p of placements) {
+    const col = matchColumn(columns, p.field.name, p.field.label);
+    if (!col) continue;
+    (['rows', 'cols', 'values'] as Zone[]).forEach(z => (next[z] = next[z].filter(x => x !== col)));
+    next[p.zone] = [...next[p.zone], col];
+  }
+  return next;
+}
+
 /** Guess a sensible starting layout: text dims in rows, a date/week column across, first measure as values. */
 function defaultSpec(cols: { name: string; type: string }[]): PivotSpec {
   const kinds = cols.map(c => columnKind(c.name, c.type));
@@ -58,13 +80,23 @@ function defaultSpec(cols: { name: string; type: string }[]): PivotSpec {
   };
 }
 
-export default function PivotPanel({ turn, fields, busy: genieBusy, placements, onRequestField, onPlacementsApplied, onExport }: Props) {
+export default function PivotPanel({
+  turn,
+  fields,
+  busy: genieBusy,
+  queued,
+  onQueueField,
+  onUnqueueField,
+  onGo,
+  placements,
+  onPlacementsApplied,
+  onExport,
+}: Props) {
   const r = turn?.result;
   const columns = r?.columns || [];
   const [spec, setSpec] = useState<PivotSpec>({ rows: [], cols: [], values: [], agg: 'avg' });
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState<Zone | null>(null);
-  const [miss, setMiss] = useState('');
 
   // The result the pivot showed last (columns, start time), to spot what a newer follow-up added.
   const prevColumns = useRef<string[]>([]);
@@ -87,21 +119,23 @@ export default function PivotPanel({ turn, fields, busy: genieBusy, placements, 
         const dropped = new Set(placements.map(p => matchColumn(r.columns, p.field.name, p.field.label)));
         for (const c of r.columns) {
           if (before.includes(c.name) || dropped.has(c.name)) continue;
-          const kind = columnKind(c.name, c.type);
-          const zone: Zone = isNumericKind(kind) && !/^(year|quarter)$/.test(c.name) ? 'values' : 'rows';
+          const zone = autoZone(c.name, c.type);
           next[zone] = [...next[zone], c.name];
         }
       }
-      for (const p of placements) {
-        const col = matchColumn(r.columns, p.field.name, p.field.label);
-        if (!col) continue;
-        (['rows', 'cols', 'values'] as Zone[]).forEach(z => (next[z] = next[z].filter(x => x !== col)));
-        next[p.zone] = [...next[p.zone], col];
-      }
-      return { ...next };
+      return applyPlacements(next, r.columns, placements);
     });
     if (placements.length) onPlacementsApplied();
   }, [turn?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Go with only fields this result already has: no query runs, so place them now.
+  // (When Go does ask Genie, busy is already true here and the new answer places them above.)
+  useEffect(() => {
+    if (!r || genieBusy || !placements.length) return;
+    if (!placements.every(p => matchColumn(columns, p.field.name, p.field.label))) return;
+    setSpec(s => applyPlacements(s, columns, placements));
+    onPlacementsApplied();
+  }, [placements]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const table = useMemo(() => (r ? buildPivot(columns.map(c => c.name), r.rows, spec) : null), [r, spec, columns]);
   const used = new Set([...spec.rows, ...spec.cols, ...spec.values]);
@@ -133,16 +167,16 @@ export default function PivotPanel({ turn, fields, busy: genieBusy, placements, 
   const onDrop = (zone: Zone) => (e: DragEvent) => {
     e.preventDefault();
     setOver(null);
-    setMiss('');
     const name = e.dataTransfer.getData('text/column') || e.dataTransfer.getData('text/plain');
     const field = fields.find(f => f.name === name);
     // Already in this result: re-shape locally, no re-query.
     const col = matchColumn(columns, name, field?.label);
-    if (col) return add(zone, col);
-    // Not in the result yet: ask Genie to add it, then drop it into this zone when the answer lands.
-    if (!field) return;
-    if (genieBusy) return setMiss(`Genie is still answering; drop ${field.label} again in a moment.`);
-    onRequestField({ field, zone });
+    if (col) {
+      if (field) onUnqueueField(field.name);
+      return add(zone, col);
+    }
+    // Not in the result yet: queue it for this zone; Go asks Genie for every queued field at once.
+    if (field) onQueueField({ field, zone });
   };
 
   const zoneBox = (zone: Zone, label: string) => (
@@ -174,7 +208,22 @@ export default function PivotPanel({ turn, fields, busy: genieBusy, placements, 
             {p.field.label}
           </span>
         ))}
-        {!spec[zone].length && !placements.some(p => p.zone === zone) && <span className="text-text-tertiary px-1 py-1">drop a field</span>}
+        {/* A queued field this answer already has in this zone is shown once, as the placed chip. */}
+        {queued.filter(p => p.zone === zone && !spec[zone].includes(matchColumn(columns, p.field.name, p.field.label) || '')).map(p => (
+          <span
+            key={p.field.name}
+            draggable
+            onDragStart={e => e.dataTransfer.setData('text/column', p.field.name)}
+            title="Queued: press Go to fetch it, or drag it to another zone"
+            className="px-2.5 py-1 rounded-lg border border-dashed border-wyndham-blue/60 text-wyndham-blue bg-white flex items-center gap-1 cursor-grab"
+          >
+            {p.field.label}
+            <button onClick={() => onUnqueueField(p.field.name)} aria-label={`Remove ${p.field.label}`}>
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        ))}
+        {!spec[zone].length && ![...placements, ...queued].some(p => p.zone === zone) && <span className="text-text-tertiary px-1 py-1">drop a field</span>}
       </div>
     </div>
   );
@@ -196,9 +245,19 @@ export default function PivotPanel({ turn, fields, busy: genieBusy, placements, 
         {zoneBox('cols', 'Columns')}
         {zoneBox('values', 'Values')}
       </div>
-      {miss && <p className="text-[11px] text-amber-600 mt-2">{miss}</p>}
+      {queued.length > 0 && (
+        <button
+          onClick={onGo}
+          disabled={genieBusy}
+          title={genieBusy ? 'Genie is still answering' : 'Ask Genie for every queued field in one query'}
+          className="w-full mt-3 py-2 rounded-xl bg-wyndham-blue text-white text-xs font-medium flex items-center justify-center gap-1.5 disabled:opacity-50"
+        >
+          <Play className="w-3.5 h-3.5" />
+          Go · fetch {queued.length} queued field{queued.length > 1 ? 's' : ''}
+        </button>
+      )}
       <p className="text-[11px] text-text-tertiary mt-2">
-        Drag any field from the left. Fields already in the answer re-shape instantly; new ones are fetched by Genie, then dropped in place.
+        Drag any field from the left. Fields already in the answer re-shape instantly; new ones wait here until you press Go, then Genie fetches them all in one query.
       </p>
 
       {r && (
@@ -210,7 +269,7 @@ export default function PivotPanel({ turn, fields, busy: genieBusy, placements, 
                 key={c.name}
                 draggable
                 onDragStart={e => e.dataTransfer.setData('text/column', c.name)}
-                onClick={() => add(isNumericKind(columnKind(c.name, c.type)) && !/^(year|quarter)$/.test(c.name) ? 'values' : 'rows', c.name)}
+                onClick={() => add(autoZone(c.name, c.type), c.name)}
                 className="px-2 py-0.5 rounded-md bg-surface-secondary text-text-secondary hover:text-wyndham-blue"
               >
                 + {prettyLabel(c.name)}
