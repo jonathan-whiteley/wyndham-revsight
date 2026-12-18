@@ -4,7 +4,7 @@
  *  (enable_visualization) is a rendered PNG, not a spec, so this app draws its own from these rules. They're
  *  framework-free: the decision names columns by role, and any charting library can draw it. Tune the thresholds
  *  in LIMITS; everything else follows from them. defaultView is ignored here: the table is always shown first. */
-import { ColumnKind, columnKind, isNumericKind } from './format';
+import { ColumnKind, columnKind, isNumericKind, normName } from './format';
 
 export interface PolicyColumn {
   name: string;
@@ -55,9 +55,7 @@ const PERIOD_NAME = /^(fiscal_)?(year|quarter|period|week|week_of_year)(_name|_l
 const PERIOD_VALUE = /^\d{4}\s*[-–]?\s*(P|Q|W|M|FP|FW)\d{1,2}$/i; // 2026-P6, 2026 - P10, 2026Q3, 2026-W14
 
 /** FiscalPeriodName and NetSales match the same rules as fiscal_period_name and net_sales. */
-function snake(name: string): string {
-  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-}
+const snake = normName;
 
 /** Sort key that orders fiscal periods correctly (2026-P2 before 2026-P11), falling back to the raw string. */
 export function periodSortKey(v: string | null | undefined): number | string {
