@@ -4,8 +4,13 @@ export type ColumnKind = 'currency' | 'percent' | 'index' | 'integer' | 'decimal
 
 const NUMERIC_TYPES = ['INT', 'LONG', 'BIGINT', 'SHORT', 'DOUBLE', 'FLOAT', 'DECIMAL'];
 
+/** NetSales, net_sales and "Net Sales" (metric view measure names can have spaces) all become net_sales. */
+export function normName(name: string): string {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+}
+
 export function columnKind(name: string, type = ''): ColumnKind {
-  const n = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase(); // NetSales matches the net_sales rules
+  const n = normName(name);
   const t = type.toUpperCase();
   // Identifiers display as-is: site 4217, not 4,217
   if (/(^|_)(id|number|num|nbr|code|zip)$/.test(n)) return 'text';
@@ -85,5 +90,7 @@ export function formatDate(s: string, withYear = true): string {
 export function prettyLabel(col: string): string {
   const special: Record<string, string> = { revpar: 'RevPAR', adr: 'ADR', rgi: 'RGI', mpi: 'MPI', ari: 'ARI', comp_revpar: 'Comp RevPAR', comp_adr: 'Comp ADR', site_id: 'Site', yoy_change: 'YoY change' };
   if (special[col]) return special[col];
+  // Already a display name (a metric view measure such as "RevPAR Chg Pct"): keep it as written.
+  if (/\s/.test(col.trim())) return col;
   return col.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).replace('Revpar', 'RevPAR').replace('Adr', 'ADR');
 }

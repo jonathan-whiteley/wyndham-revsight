@@ -1,6 +1,7 @@
 """Excel export: Pivot (as shown in the app), Data (flat) and Query (provenance) sheets."""
 
 import io
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -13,19 +14,41 @@ HEADER_FILL = PatternFill("solid", fgColor="016FB7")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 GROUP_FONT = Font(bold=True)
 
-CURRENCY_HINTS = ("revpar", "adr", "revenue", "rate")
-PERCENT_HINTS = ("occupancy", "occ", "_pct", "change", "share")
-INDEX_HINTS = ("rgi", "mpi", "ari")
+# Same rules as the app's columnKind (app/frontend/src/lib/format.ts), so Excel matches the screen.
+INDEX = re.compile(r"(^|_)(rgi|mpi|ari)(_|$)")
+PERCENT = re.compile(r"(occupancy|occ$|_pct|pct_|percent|share)")
+COUNT = re.compile(r"^(no|num|n|count|missing)_|_(count|cnt)$|(^|_)(rooms|sites|stores|transactions|orders)(_|$)")
+MONEY = re.compile(r"(revpar|adr|revenue|(^|_)rev(_|$)|rate|sales|cost|profit|amount|dollars|spend)")
+CURRENCY_FMT = '"$"#,##0.00'
 
 
-def number_format(col: str) -> Optional[str]:
-    c = col.lower()
-    if any(h in c for h in INDEX_HINTS):
+def norm_name(col: str) -> str:
+    """NetSales, net_sales and "Net Sales" all become net_sales."""
+    n = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", col).lower()
+    return re.sub(r"[^a-z0-9]+", "_", n).strip("_")
+
+
+def percent_scale(values: List[Any]) -> int:
+    """100 when a percent column holds fractions (0.873), 1 when it holds points (87.3). Decided per column."""
+    seen = False
+    for v in values:
+        x = to_cell(v)
+        if isinstance(x, (int, float)):
+            if abs(x) > 1.5:
+                return 1
+            seen = True
+    return 100 if seen else 1
+
+
+def number_format(col: str, values: Optional[List[Any]] = None) -> Optional[str]:
+    n = norm_name(col)
+    if INDEX.search(n):
         return "0.0"
-    if any(h in c for h in CURRENCY_HINTS):
-        return '"$"#,##0.00'
-    if any(h in c for h in PERCENT_HINTS):
-        return "0.0%"
+    if PERCENT.search(n) or (not MONEY.search(n) and "change" in n):
+        # Fractions use Excel's % (x100); points are already x100, so only append the sign.
+        return "0.0%" if percent_scale(values or []) == 100 else '0.0"%"'
+    if not COUNT.search(n) and MONEY.search(n):
+        return CURRENCY_FMT
     return None
 
 
@@ -63,7 +86,11 @@ def write_pivot(ws, pivot: Dict[str, Any]):
     n_row_fields = len(pivot.get("rows", [])) or 1
     # Per value column: with several measures the header ends in " · <measure>", else it's the one measure.
     values = pivot.get("values", []) or [pivot.get("value_label", "")]
-    fmts = [number_format(h.split(" · ")[-1] if len(values) > 1 else values[0]) for h in header[n_row_fields:]]
+    body = pivot["body"]
+    fmts = [
+        number_format(h.split(" · ")[-1] if len(values) > 1 else values[0], [r[n_row_fields + i] for r in body if len(r) > n_row_fields + i])
+        for i, h in enumerate(header[n_row_fields:])
+    ]
     for r in pivot["body"]:
         ws.append([to_cell(v) for v in r])
     if pivot.get("totals"):
@@ -84,7 +111,7 @@ def write_data(ws, columns: List[str], rows: List[List[Any]]):
     for r in rows:
         ws.append([to_cell(v) for v in r])
     for i, col in enumerate(columns, start=1):
-        fmt = number_format(col)
+        fmt = number_format(col, [r[i - 1] for r in rows if len(r) >= i])
         if fmt:
             for (c,) in ws.iter_rows(min_row=2, min_col=i, max_col=i):
                 if isinstance(c.value, (int, float)):
