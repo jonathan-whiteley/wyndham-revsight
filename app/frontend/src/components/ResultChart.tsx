@@ -17,7 +17,7 @@ import {
 } from 'recharts';
 import { Column } from '../lib/api';
 import { ChartDecision, chooseChart, compareX } from '../lib/chartPolicy';
-import { ColumnKind, columnKind, formatValue, prettyLabel } from '../lib/format';
+import { ColumnKind, columnKind, formatValue, percentScale, prettyLabel } from '../lib/format';
 
 const COLORS = ['#016fb7', '#0d2c54', '#2b93d6', '#7fb8e0', '#9CA3AF', '#015a94'];
 const TICK = { fontSize: 11, fill: '#6B7280' };
@@ -34,6 +34,8 @@ export interface ChartSpec {
   /** Plotted keys: measure names, or the series column's values when the chart is split by series. */
   series: string[];
   kinds: Record<string, ColumnKind>;
+  /** percentScale per column: fraction (100) or points (1). */
+  scales: Record<string, number>;
   xKind: ColumnKind;
 }
 
@@ -50,13 +52,14 @@ export function buildChartSpec(columns: Column[], rows: Array<Array<string | nul
   if (decision.type === 'table' || decision.type === 'map') return null;
   const at = (n?: string) => columns.findIndex(c => c.name === n);
   const kinds = Object.fromEntries(columns.map(c => [c.name, columnKind(c.name, c.type)]));
+  const scales = Object.fromEntries(columns.map((c, i) => [c.name, percentScale(rows.map(r => r[i]))]));
   const xI = at(decision.x);
   const xKind = xI >= 0 ? kinds[columns[xI].name] : 'text';
   const sample = rows.slice(0, MAX_POINTS);
 
   if (decision.type === 'kpi' || decision.type === 'scatter') {
     const data = sample.map(r => Object.fromEntries(columns.map((c, i) => [c.name, decision.measures.includes(c.name) ? toNumber(r[i]) : r[i]])));
-    return { decision, data, series: decision.measures, kinds, xKind };
+    return { decision, data, series: decision.measures, kinds, scales, xKind };
   }
 
   // Pivot to one record per X value: keys are the measures, or the series column's values.
@@ -87,12 +90,12 @@ export function buildChartSpec(columns: Column[], rows: Array<Array<string | nul
     data.sort((a, b) => Number(b[first] ?? 0) - Number(a[first] ?? 0));
   }
   if (decision.topN) data = data.slice(0, decision.topN);
-  return { decision, data, series: [...keys], kinds, xKind };
+  return { decision, data, series: [...keys], kinds, scales, xKind };
 }
 
-function numberFormat(kind: ColumnKind) {
+function numberFormat(kind: ColumnKind, scale?: number) {
   return (v: number) => {
-    if (kind === 'percent') return formatValue(v, 'percent');
+    if (kind === 'percent') return formatValue(v, 'percent', scale);
     return new Intl.NumberFormat('en-US', {
       notation: 'compact',
       maximumFractionDigits: 1,
@@ -108,7 +111,7 @@ function Kpis({ spec }: { spec: ChartSpec }) {
       {spec.series.map(m => (
         <div key={m} className="rounded-xl border border-gray-100 p-4">
           <p className="text-xs text-text-tertiary">{prettyLabel(m)}</p>
-          <p className="mt-1 text-xl font-semibold text-text-primary">{formatValue(row[m], spec.kinds[m])}</p>
+          <p className="mt-1 text-xl font-semibold text-text-primary">{formatValue(row[m], spec.kinds[m], spec.scales[m])}</p>
         </div>
       ))}
     </div>
@@ -122,13 +125,15 @@ export default function ResultChart({ columns, rows }: Props) {
     const why = chooseChart(columns, rows);
     return <p className="text-xs text-text-tertiary p-4">This result reads best as a table{why.type === 'map' ? ' (it has coordinates; no map view here)' : `: ${why.reason.charAt(0).toLowerCase()}${why.reason.slice(1)}`}.</p>;
   }
-  const { decision, data, series, kinds, xKind } = spec;
+  const { decision, data, series, kinds, scales, xKind } = spec;
   if (decision.type === 'kpi') return <Kpis spec={spec} />;
 
   // Series named after a category value take the measure's unit.
   const unitOf = (key: string) => kinds[key] ?? kinds[decision.measures[0]];
+  const scaleOf = (key: string) => scales[key] ?? scales[decision.measures[0]];
+  const axisFormat = (key: string) => numberFormat(unitOf(key), scaleOf(key));
   const fmtX = (v: string) => formatValue(v, xKind);
-  const tooltip = <Tooltip formatter={(v: number, key: string) => (v === null || v === undefined ? '' : formatValue(v, unitOf(key)))} labelFormatter={fmtX} />;
+  const tooltip = <Tooltip formatter={(v: number, key: string) => (v === null || v === undefined ? '' : formatValue(v, unitOf(key), scaleOf(key)))} labelFormatter={fmtX} />;
   const legend = series.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} formatter={(v: string) => (kinds[v] ? prettyLabel(v) : v)} />;
   const grid = <CartesianGrid stroke="#F0F1F2" vertical={decision.type === 'scatter'} horizontal={decision.type !== 'hbar'} />;
   const height = decision.type === 'hbar' ? Math.max(288, data.length * 26 + 40) : 288;
@@ -140,8 +145,8 @@ export default function ResultChart({ columns, rows }: Props) {
       chart = (
         <ScatterChart margin={{ top: 8, right: 16, bottom: 16, left: 16 }}>
           {grid}
-          <XAxis type="number" dataKey={xKey} name={prettyLabel(xKey)} domain={['auto', 'auto']} tickFormatter={numberFormat(unitOf(xKey))} tick={TICK} tickLine={false} axisLine={false} label={{ value: prettyLabel(xKey), position: 'insideBottom', offset: -4, fontSize: 11, fill: '#6B7280' }} />
-          <YAxis type="number" dataKey={yKey} name={prettyLabel(yKey)} domain={['auto', 'auto']} tickFormatter={numberFormat(unitOf(yKey))} tick={TICK} tickLine={false} axisLine={false} width={64} label={{ value: prettyLabel(yKey), angle: -90, position: 'insideLeft', fontSize: 11, fill: '#6B7280' }} />
+          <XAxis type="number" dataKey={xKey} name={prettyLabel(xKey)} domain={['auto', 'auto']} tickFormatter={axisFormat(xKey)} tick={TICK} tickLine={false} axisLine={false} label={{ value: prettyLabel(xKey), position: 'insideBottom', offset: -4, fontSize: 11, fill: '#6B7280' }} />
+          <YAxis type="number" dataKey={yKey} name={prettyLabel(yKey)} domain={['auto', 'auto']} tickFormatter={axisFormat(yKey)} tick={TICK} tickLine={false} axisLine={false} width={64} label={{ value: prettyLabel(yKey), angle: -90, position: 'insideLeft', fontSize: 11, fill: '#6B7280' }} />
           <ZAxis range={[40, 40]} />
           <Tooltip cursor={{ strokeDasharray: '3 3' }} />
           <Scatter data={data} fill={COLORS[0]} />
@@ -153,7 +158,7 @@ export default function ResultChart({ columns, rows }: Props) {
       chart = (
         <BarChart data={data} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
           {grid}
-          <XAxis type="number" tickFormatter={numberFormat(unitOf(series[0]))} tick={TICK} tickLine={false} axisLine={false} />
+          <XAxis type="number" tickFormatter={axisFormat(series[0])} tick={TICK} tickLine={false} axisLine={false} />
           <YAxis type="category" dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} width={120} interval={0} />
           {tooltip}
           {series.map((s, i) => (
@@ -173,8 +178,8 @@ export default function ResultChart({ columns, rows }: Props) {
         <ComposedChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
           {grid}
           <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} />
-          <YAxis yAxisId="left" tickFormatter={numberFormat(unitOf(barKeys[0]))} tick={TICK} tickLine={false} axisLine={false} width={64} />
-          <YAxis yAxisId="right" orientation="right" tickFormatter={numberFormat(unitOf(lineKeys[0]))} tick={TICK} tickLine={false} axisLine={false} width={56} />
+          <YAxis yAxisId="left" tickFormatter={axisFormat(barKeys[0])} tick={TICK} tickLine={false} axisLine={false} width={64} />
+          <YAxis yAxisId="right" orientation="right" tickFormatter={axisFormat(lineKeys[0])} tick={TICK} tickLine={false} axisLine={false} width={56} />
           {tooltip}
           {legend}
           {barKeys.map((k, i) => (
@@ -192,7 +197,7 @@ export default function ResultChart({ columns, rows }: Props) {
         <LineChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
           {grid}
           <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} />
-          <YAxis tickFormatter={numberFormat(unitOf(series[0]))} tick={TICK} tickLine={false} axisLine={false} width={64} />
+          <YAxis tickFormatter={axisFormat(series[0])} tick={TICK} tickLine={false} axisLine={false} width={64} />
           {tooltip}
           {legend}
           {series.map((s, i) => (
@@ -206,7 +211,7 @@ export default function ResultChart({ columns, rows }: Props) {
         <BarChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
           {grid}
           <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} />
-          <YAxis tickFormatter={numberFormat(unitOf(series[0]))} tick={TICK} tickLine={false} axisLine={false} width={64} />
+          <YAxis tickFormatter={axisFormat(series[0])} tick={TICK} tickLine={false} axisLine={false} width={64} />
           {tooltip}
           {legend}
           {series.map((s, i) => (
