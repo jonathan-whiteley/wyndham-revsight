@@ -16,7 +16,8 @@ export function columnKind(name: string, type = ''): ColumnKind {
   if (/(occupancy|occ$|_pct|pct_|percent|share)/.test(n)) return 'percent';
   // Counts of things are never money: rooms_sold, site_count, missing_days
   const isCount = /^(no|num|n|count|missing)_|_(count|cnt)$|(^|_)(rooms|sites|stores|transactions|orders)(_|$)/.test(n);
-  if (!isCount && /(revpar|adr|revenue|rate|sales|cost|profit|amount|dollars|spend)/.test(n)) return 'currency';
+  // rev as a whole word: rev_change, rm_rev_ty (but not "review")
+  if (!isCount && /(revpar|adr|revenue|(^|_)rev(_|$)|rate|sales|cost|profit|amount|dollars|spend)/.test(n)) return 'currency';
   if (/change/.test(n)) return 'percent';
   if (NUMERIC_TYPES.some(x => t.startsWith(x))) {
     return t.startsWith('INT') || t.startsWith('LONG') || t.startsWith('BIGINT') || t.startsWith('SHORT') ? 'integer' : 'decimal';
@@ -28,7 +29,24 @@ export function isNumericKind(k: ColumnKind) {
   return k !== 'text' && k !== 'date';
 }
 
-export function formatValue(v: unknown, kind: ColumnKind): string {
+/**
+ * Percent columns hold fractions (0.873) or points (87.3, when the SQL multiplies by 100). Decide once per
+ * column, never per value: in a points column 0.87 is 0.87%, not 87%. Returns 100 for fractions, else 1.
+ */
+export function percentScale(values: Iterable<unknown>): number {
+  let seen = false;
+  for (const v of values) {
+    if (v === null || v === undefined || v === '') continue;
+    const x = Number(v);
+    if (!Number.isFinite(x)) continue;
+    if (Math.abs(x) > 1.5) return 1;
+    seen = true;
+  }
+  return seen ? 100 : 1;
+}
+
+/** scale: percentScale of the value's column; without it a percent is guessed from the value alone. */
+export function formatValue(v: unknown, kind: ColumnKind, scale?: number): string {
   if (v === null || v === undefined || v === '') return '';
   const s = String(v);
   if (!isNumericKind(kind)) {
@@ -43,7 +61,7 @@ export function formatValue(v: unknown, kind: ColumnKind): string {
     case 'currency':
       return x.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: Math.abs(x) >= 100000 ? 0 : 2 });
     case 'percent':
-      return `${(Math.abs(x) <= 1.5 ? x * 100 : x).toFixed(1)}%`;
+      return `${(x * (scale ?? (Math.abs(x) <= 1.5 ? 100 : 1))).toFixed(1)}%`;
     case 'index':
       return x.toFixed(1);
     case 'integer':

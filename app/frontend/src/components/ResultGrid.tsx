@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { Column } from '../lib/api';
-import { columnKind, formatValue, isNumericKind, prettyLabel } from '../lib/format';
+import { columnKind, formatValue, isNumericKind, percentScale, prettyLabel } from '../lib/format';
 
 interface Props {
   columns: Column[];
@@ -13,6 +13,7 @@ export default function ResultGrid({ columns, rows, pageSize = 25 }: Props) {
   const [sort, setSort] = useState<{ i: number; dir: 1 | -1 } | null>(null);
   const [shown, setShown] = useState(pageSize);
   const kinds = useMemo(() => columns.map(c => columnKind(c.name, c.type)), [columns]);
+  const scales = useMemo(() => columns.map((_, i) => percentScale(rows.map(r => r[i]))), [columns, rows]);
 
   const sorted = useMemo(() => {
     if (!sort) return rows;
@@ -52,7 +53,7 @@ export default function ResultGrid({ columns, rows, pageSize = 25 }: Props) {
             <tr key={j} className="hover:bg-surface-secondary/60">
               {r.map((v, k) => (
                 <td key={k} className={`px-3 py-2 whitespace-nowrap ${isNumericKind(kinds[k]) ? 'text-right tabular-nums' : ''} ${columns[k].name === 'confirmation_number' ? 'font-mono text-[12px]' : ''}`}>
-                  {v === null || v === '' ? <span className="text-text-tertiary">n/a</span> : formatValue(v, kinds[k])}
+                  {v === null || v === '' ? <span className="text-text-tertiary">n/a</span> : formatValue(v, kinds[k], scales[k])}
                 </td>
               ))}
             </tr>

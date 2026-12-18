@@ -3,7 +3,7 @@ import { FileSpreadsheet, Grid3x3, Loader2, Play, X } from 'lucide-react';
 import { Turn } from '../lib/genie';
 import { Field } from '../lib/api';
 import { Agg, buildPivot, PivotSpec, PivotTable } from '../lib/pivot';
-import { columnKind, formatValue, isNumericKind, prettyLabel } from '../lib/format';
+import { columnKind, formatValue, isNumericKind, percentScale, prettyLabel } from '../lib/format';
 
 export type Zone = 'rows' | 'cols' | 'values';
 
@@ -143,6 +143,12 @@ export default function PivotPanel({
   const valueOf = (colKey: string) => (spec.values.length > 1 ? colKey.split(' · ').pop() || '' : spec.values[0] || '');
   const kindOf = (name: string) => columnKind(name, columns.find(c => c.name === name)?.type);
   const valueKinds = (table?.colKeys || []).map(ck => kindOf(valueOf(ck)));
+  // Fraction or points, from the source column (an average keeps its scale).
+  const scaleOf = (name: string) => {
+    const i = columns.findIndex(c => c.name === name);
+    return i < 0 || !r ? undefined : percentScale(r.rows.map(row => row[i]));
+  };
+  const valueScales = (table?.colKeys || []).map(ck => scaleOf(valueOf(ck)));
   const colLabel = (ck: string) => {
     if (spec.values.length <= 1) return formatValue(ck, columnKind(spec.cols[0] || '')) || ck;
     const parts = ck.split(' · ');
@@ -305,7 +311,7 @@ export default function PivotPanel({
                     <tr key={j}>
                       {row.map((v, k) => (
                         <td key={k} className={`px-2 py-1.5 whitespace-nowrap ${k < table.rowFieldCount ? '' : 'text-right tabular-nums'}`}>
-                          {k < table.rowFieldCount ? formatValue(v, rowKinds[k]) : formatValue(v, valueKinds[k - table.rowFieldCount])}
+                          {k < table.rowFieldCount ? formatValue(v, rowKinds[k]) : formatValue(v, valueKinds[k - table.rowFieldCount], valueScales[k - table.rowFieldCount])}
                         </td>
                       ))}
                     </tr>
@@ -314,7 +320,7 @@ export default function PivotPanel({
                     <tr className="bg-gray-50 font-medium">
                       {table.totals.map((v, k) => (
                         <td key={k} className={`px-2 py-1.5 whitespace-nowrap ${k < table.rowFieldCount ? '' : 'text-right tabular-nums'}`}>
-                          {k < table.rowFieldCount ? v : formatValue(v, valueKinds[k - table.rowFieldCount])}
+                          {k < table.rowFieldCount ? v : formatValue(v, valueKinds[k - table.rowFieldCount], valueScales[k - table.rowFieldCount])}
                         </td>
                       ))}
                     </tr>
