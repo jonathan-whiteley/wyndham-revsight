@@ -12,34 +12,22 @@
 warehouse_id: ${WAREHOUSE_ID}
 
 agents:
+  # Adapted: the existing agent "NT Property Performance TY vs LY" on the TY/LY metric view. No STR agent.
   - key: nt                                  # short id, used in URLs (?model=nt)
     space_id: ${GENIE_SPACE_NT}               # Genie agent ID (from the agent's URL or About tab)
-    metric_view: ${UC_CATALOG}.${UC_SCHEMA}.mv_nt_performance   # source of the field list and "data as of"
-    label: NT Performance (daily)            # optional, data model picker label (default: the agent's title)
-    grain: site x stay date (daily)          # optional, shown under the agent name
+    metric_view: ${UC_CATALOG}.${UC_SCHEMA}.nt_performance_ty_ly_metric_view   # source of the field list and "data as of"
+    label: NT Performance TY vs LY (daily)   # optional, data model picker label (default: the agent's title)
+    grain: site x business date (daily, TY vs LY)   # optional, shown under the agent name
+    # "Data as of" uses this date dimension (the view has other date fields, e.g. site_open_date).
+    date_field: business_date
     # Optional: first question when someone clicks a field on an empty thread ({label} is the field).
-    starter_measure: "{label} by chain scale for September 2026 vs September 2025"
-    starter_dimension: "RevPAR, ADR and occupancy by {label} for September 2026 vs September 2025"
+    starter_measure: "{label} TY vs LY by chain scale"
+    starter_dimension: "RevPAR, ADR and occupancy TY vs LY by {label}"
     # Optional: group and order the metric view's fields. Unlisted fields go under Measures or Dimensions.
     field_groups:
-      Measures: [occupancy, adr, revpar, room_revenue, rooms_sold, rooms_available, site_count]
-      Time: [stay_date, week_start, month, quarter, year, day_of_week]
-      Property: [site_id, property_name, brand, chain_scale, ownership]
-      Geography: [state, city, market, region, hurricane_market]
+      Measures: [RevPAR TY, RevPAR LY, RevPAR Chg Pct, ADR TY, ADR LY, ADR Chg Pct, Occupancy TY, Occupancy LY, Occupancy Chg, Rm Rev TY, Rm Rev LY, Rm Rev Chg, Rm Rev Chg Pct, Rm Sold TY, Rm Sold LY, Rm Sold Chg Pct, Rm Avail TY, Rm Avail LY, Rooms Off Market TY, Rooms Off Market LY]
+      Time: [business_date]
+      Property: [site_id, site_name, brand_name, chain_code, chain_scale, site_status, management_company, owner_portfolio, revenue_manager]
+      Geography: [country_name, state, city, str_market, str_region, global_region_cd]
     # Optional: display labels (default: the column name in words).
-    labels: {site_id: Site, week_start: Week}
-
-  - key: str
-    space_id: ${GENIE_SPACE_STR}
-    metric_view: ${UC_CATALOG}.${UC_SCHEMA}.mv_str_compset
-    label: STR Comp Set (weekly)
-    grain: site x week (complete comp weeks only)
-    starter_measure: "{label} by chain scale, weekly for Aug-Sep 2026"
-    starter_dimension: "RGI, MPI and ARI by {label} for September 2026"
-    field_groups:
-      Index measures: [rgi, mpi, ari]
-      Own vs comp: [revpar, comp_revpar, adr, comp_adr, occupancy, comp_occupancy]
-      Time: [week_start, month, year]
-      Property: [site_id, property_name, brand, chain_scale]
-      Geography: [state, market, region, hurricane_market]
-    labels: {site_id: Site, week_start: Week, rgi: RGI, mpi: MPI, ari: ARI}
+    labels: {site_id: Site, country_name: Country, brand_name: Brand, str_market: STR market, str_region: STR region}

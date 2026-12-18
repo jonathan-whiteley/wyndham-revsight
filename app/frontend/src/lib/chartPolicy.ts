@@ -41,7 +41,7 @@ export const LIMITS = {
   maxBars: 20, // more categories than this: table first, chart shows the top N
   topN: 15,
   maxSeries: 6, // more lines or stack segments than this: table
-  maxGroupedBars: 12, // categories in a grouped (side-by-side) bar
+  maxGroupedBars: 60, // side-by-side bars; the chart scrolls horizontally
   hbarAbove: 8, // switch to horizontal bars past this many categories
   hbarLabelChars: 12, // or when the average label is this long
 };
@@ -107,7 +107,7 @@ function splitUnits(columns: PolicyColumn[], measures: number[]): { bars: string
   return aIsLine ? { bars: b, lines: a } : { bars: a, lines: b };
 }
 
-export function chooseChart(columns: PolicyColumn[], rows: Array<Array<string | null>>): ChartDecision {
+function baseChoose(columns: PolicyColumn[], rows: Array<Array<string | null>>): ChartDecision {
   const table = (reason: string): ChartDecision => ({ type: 'table', defaultView: 'table', measures: [], reason });
   if (!rows.length || !columns.length) return table('No rows');
 
@@ -150,7 +150,7 @@ export function chooseChart(columns: PolicyColumn[], rows: Array<Array<string | 
 
   const split = splitUnits(columns, measures);
   const sameUnit = new Set(measures.map(i => unit(columns[i]))).size === 1;
-  const combo = (x: string, reason: string) => decide({ type: 'combo', x, measures: [...split!.bars, ...split!.lines], lineMeasures: split!.lines, reason });
+  const combo = (x: string, reason: string, topN?: number) => decide({ type: 'combo', x, measures: [...split!.bars, ...split!.lines], lineMeasures: split!.lines, topN, reason });
 
   // Time on the X axis
   if (times.length === 1) {
@@ -179,6 +179,9 @@ export function chooseChart(columns: PolicyColumn[], rows: Array<Array<string | 
     }
     if (split && n <= LIMITS.maxGroupedBars) return combo(x, 'Measures in two units per category (bars + line on a second axis)');
     if (sameUnit && n <= LIMITS.maxGroupedBars) return decide({ type: 'grouped-bar', x, measures: measures.map(name), reason: 'Compare a few same-unit measures across categories' });
+    // More categories than maxGroupedBars: chart the first N rows in the answer's order (Genie sorts by Chg Pct).
+    if (split) return combo(x, `${n} categories: chart shows the first ${LIMITS.topN}`, LIMITS.topN);
+    if (sameUnit) return decide({ type: 'grouped-bar', x, measures: measures.map(name), topN: LIMITS.topN, reason: `${n} categories: chart shows the first ${LIMITS.topN}` });
     return table(`${measures.length} measures across ${n} categories`);
   }
 
@@ -196,4 +199,39 @@ export function chooseChart(columns: PolicyColumn[], rows: Array<Array<string | 
     return decide({ type: 'scatter', measures: measures.slice(0, 2).map(name), reason: 'Relationship between two measures' });
   }
   return table('No chart rule matched');
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/chag/g, 'chg').replace(/[^a-z0-9]/g, '');
+const family = (n: string) => n.replace(/\s+(TY|LY|Chg Pct|Chg Abs|Chg)$/i, '');
+
+/** Up to LIMITS.maxMeasures measures in at most two units (so $ and % never share an axis):
+ *  measures named in the question first, then the first metric's family, then the rest. */
+export function pickMeasures(columns: PolicyColumn[], measures: number[], question = ''): number[] {
+  if (!measures.length) return measures;
+  const q = norm(question);
+  const asked = measures.filter(i => q.includes(norm(columns[i].name)));
+  const f = family(columns[asked[0] ?? measures[0]].name);
+  const ordered = [...new Set([...asked, ...measures.filter(i => family(columns[i].name) === f), ...measures])];
+  const units: ColumnKind[] = [];
+  const out: number[] = [];
+  for (const i of ordered) {
+    const u = unit(columns[i]);
+    if (!units.includes(u)) {
+      if (units.length === 2) continue;
+      units.push(u);
+    }
+    out.push(i);
+    if (out.length === LIMITS.maxMeasures) break;
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** force: chart a compatible subset of the measures instead of falling back to the table. */
+export function chooseChart(columns: PolicyColumn[], rows: Array<Array<string | null>>, opts: { question?: string; force?: boolean } = {}): ChartDecision {
+  if (!opts.force || !rows.length || !columns.length) return baseChoose(columns, rows);
+  const roles = columns.map((c, i) => columnRole(c, rows.map(r => r[i])));
+  const measures = roles.map((r, i) => (r === 'measure' ? i : -1)).filter(i => i >= 0);
+  const keep = new Set(pickMeasures(columns, measures, opts.question));
+  const cols = columns.map((_, i) => i).filter(i => roles[i] !== 'measure' || keep.has(i));
+  return baseChoose(cols.map(i => columns[i]), rows.map(r => cols.map(i => r[i])));
 }

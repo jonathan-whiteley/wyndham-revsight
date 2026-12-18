@@ -72,7 +72,11 @@ async def forward_user(request: Request, call_next):
         return JSONResponse(status_code=401, content={"detail": "No user token. Give the app its user_api_scopes (see the README) and "
                                                                 "check the workspace allows them (Settings > Development > Apps), then reload."})
     user_auth.set_request_user(token, request.headers.get("x-forwarded-email") or request.headers.get("x-forwarded-user"))
-    return await call_next(request)
+    response = await call_next(request)
+    # The page must always be rechecked so a redeploy's new JS/CSS is picked up (the asset names don't always change).
+    if not request.url.path.startswith("/api/") and response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 # Include API router

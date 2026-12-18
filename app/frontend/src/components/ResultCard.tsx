@@ -36,11 +36,11 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
   const r = turn.result;
   const hasRows = !!r && r.columns.length > 0;
   const wantsChart = CHART_ASK.test(turn.question);
-  const chartable = useMemo(() => hasRows && wantsChart && buildChartSpec(r!.columns, r!.rows) !== null, [hasRows, wantsChart, r]);
+  const chartable = useMemo(() => hasRows && wantsChart && buildChartSpec(r!.columns, r!.rows, { question: turn.question, force: true }) !== null, [hasRows, wantsChart, r, turn.question]);
   const view = picked ?? (chartable ? 'chart' : 'table');
   const setView = setPicked;
   // Asked for a chart but the result reads best as a table: say why instead of silently showing the table.
-  const noChartWhy = wantsChart && hasRows && !chartable && !picked ? chooseChart(r!.columns, r!.rows).reason : null;
+  const noChartWhy = wantsChart && hasRows && !chartable && !picked ? chooseChart(r!.columns, r!.rows, { question: turn.question, force: true }).reason : null;
   const canRate = turn.status === 'done' && !!turn.conversationId && !!turn.messageId;
   const suggestsSwitch = !!r && !!onSwitchModel && SWITCH_HINT.test(r.text) && !hasRows;
 
@@ -165,7 +165,7 @@ export default function ResultCard({ turn, index, agentName, active, manyTables,
                   Showing the table: {noChartWhy.charAt(0).toLowerCase()}{noChartWhy.slice(1)}. Ask for fewer columns to chart it.
                 </p>
               )}
-              {view === 'table' ? <ResultGrid columns={r.columns} rows={r.rows} /> : <ResultChart columns={r.columns} rows={r.rows} />}
+              {view === 'table' ? <ResultGrid columns={r.columns} rows={r.rows} /> : <ResultChart columns={r.columns} rows={r.rows} question={turn.question} />}
             </>
           )}
 

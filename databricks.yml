@@ -41,16 +41,19 @@ sync:
 variables:
   catalog:
     description: Catalog for the demo tables (you need USE CATALOG on it)
-    default: jdub_demo
+    default: enterprise_data_semantic_qa
   schema:
     description: Existing schema you can create tables in (bundles never create it)
-    default: wyndham
+    default: property_performance
   warehouse_id:
     description: SQL warehouse for the Genie spaces and the app's "data as of" date (serverless recommended)
-    default: c02d7ad10080ab8d
+    default: c28fa53bbfb81983
   app_name:
     description: App name (lowercase letters, numbers, dashes; 30 characters max; unique in the workspace). Development mode does NOT prefix app names.
-    default: wyndham-revsight-dab
+    default: nt-visualizer-app
+  genie_space_nt:
+    description: Existing Genie agent the app uses (NT Property Performance TY vs LY)
+    default: 01f1df973f1c17a6a5e8748a579e968e
 
 targets:
   # Uses your default CLI profile (or pass -p <profile>). Development mode prefixes the job and Genie titles with [dev <you>]

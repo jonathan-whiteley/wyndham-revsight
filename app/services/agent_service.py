@@ -12,6 +12,8 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 
+import yaml
+
 from config import settings
 from services import user_auth
 from services.sql_service import execute_query
@@ -151,6 +153,30 @@ def field_groups(key: str) -> List[Dict[str, Any]]:
         if cs:
             groups.append({"label": title, "kind": kind, "fields": [field(c) for c in cs]})
     return groups
+
+
+def measure_formats(key: str) -> Dict[str, Dict[str, Any]]:
+    """Measure name -> the metric view's `format` block (type, decimal_places, currency_code...).
+
+    Read from DESCRIBE ... AS JSON on the app's warehouse: the Unity Catalog tables API drops `format`.
+    Measures without a format are left out, so the UI falls back to its name rules for them.
+    """
+    a = settings.agent(key)
+    if not a.get("metric_view") or not settings.warehouse_id():
+        return {}
+
+    def load():
+        rows, _ = execute_query(f"DESCRIBE TABLE EXTENDED {a['metric_view']} AS JSON")
+        info = json.loads(next(iter(rows[0].values()))) if rows else {}
+        spec = yaml.safe_load(info.get("view_text") or "") or {}
+        out = {}
+        for m in spec.get("measures") or []:
+            f = m.get("format") if isinstance(m, dict) else None
+            if m.get("name") and isinstance(f, dict) and f.get("type"):
+                out[m["name"]] = f
+        return out
+
+    return _cached("formats", key, load)
 
 
 def data_as_of(key: str) -> Optional[str]:

@@ -9,8 +9,6 @@ env:
     value: "{{WAREHOUSE_ID}}"
   - name: GENIE_SPACE_NT
     value: "{{GENIE_SPACE_NT}}"
-  - name: GENIE_SPACE_STR
-    value: "{{GENIE_SPACE_STR}}"
   - name: UC_CATALOG
     value: "{{UC_CATALOG}}"
   - name: UC_SCHEMA

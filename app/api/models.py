@@ -61,6 +61,18 @@ def get_data_as_of(model: str):
         return {"date": None, **_failure("Data as of", model, e)}
 
 
+@router.get("/formats")
+def get_formats():
+    """Number formats declared in the agents' metric views, by measure name (empty on any error)."""
+    out = {}
+    for a in settings.agents():
+        try:
+            out.update(agent_service.measure_formats(a["key"]))
+        except Exception as e:
+            _failure("Formats", a["key"], e)
+    return out
+
+
 @router.get("/features")
 def get_features():
     """Optional widgets, from agents.yaml."""

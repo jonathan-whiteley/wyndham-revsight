@@ -26,6 +26,7 @@ const MAX_POINTS = 2000;
 interface Props {
   columns: Column[];
   rows: Array<Array<string | null>>;
+  question?: string;
 }
 
 export interface ChartSpec {
@@ -46,8 +47,8 @@ function toNumber(v: string | null | undefined): number | null {
 }
 
 /** Chart spec from the chart policy, or null when the result reads best as a table. */
-export function buildChartSpec(columns: Column[], rows: Array<Array<string | null>>): ChartSpec | null {
-  const decision = chooseChart(columns, rows);
+export function buildChartSpec(columns: Column[], rows: Array<Array<string | null>>, opts: { question?: string; force?: boolean } = {}): ChartSpec | null {
+  const decision = chooseChart(columns, rows, opts);
   // No map renderer here (the demo data has no coordinates): those results read best as a table.
   if (decision.type === 'table' || decision.type === 'map') return null;
   const at = (n?: string) => columns.findIndex(c => c.name === n);
@@ -118,11 +119,11 @@ function Kpis({ spec }: { spec: ChartSpec }) {
   );
 }
 
-export default function ResultChart({ columns, rows }: Props) {
-  const spec = useMemo(() => buildChartSpec(columns, rows), [columns, rows]);
+export default function ResultChart({ columns, rows, question }: Props) {
+  const spec = useMemo(() => buildChartSpec(columns, rows, { question, force: true }), [columns, rows, question]);
 
   if (!spec) {
-    const why = chooseChart(columns, rows);
+    const why = chooseChart(columns, rows, { question, force: true });
     return <p className="text-xs text-text-tertiary p-4">This result reads best as a table{why.type === 'map' ? ' (it has coordinates; no map view here)' : `: ${why.reason.charAt(0).toLowerCase()}${why.reason.slice(1)}`}.</p>;
   }
   const { decision, data, series, kinds, scales, xKind } = spec;
@@ -138,6 +139,8 @@ export default function ResultChart({ columns, rows }: Props) {
   const grid = <CartesianGrid stroke="#F0F1F2" vertical={decision.type === 'scatter'} horizontal={decision.type !== 'hbar'} />;
   const height = decision.type === 'hbar' ? Math.max(288, data.length * 26 + 40) : 288;
 
+  const scroll = ['bar', 'grouped-bar', 'stacked-bar', 'combo'].includes(decision.type);
+  const minWidth = scroll ? data.length * Math.max(1, series.length) * 16 + 120 : 0;
   let chart: JSX.Element;
   switch (decision.type) {
     case 'scatter': {
@@ -177,7 +180,7 @@ export default function ResultChart({ columns, rows }: Props) {
       chart = (
         <ComposedChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
           {grid}
-          <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} />
+          <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} interval={scroll ? 0 : 'preserveEnd'} />
           <YAxis yAxisId="left" tickFormatter={axisFormat(barKeys[0])} tick={TICK} tickLine={false} axisLine={false} width={64} />
           <YAxis yAxisId="right" orientation="right" tickFormatter={axisFormat(lineKeys[0])} tick={TICK} tickLine={false} axisLine={false} width={56} />
           {tooltip}
@@ -196,7 +199,7 @@ export default function ResultChart({ columns, rows }: Props) {
       chart = (
         <LineChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
           {grid}
-          <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} />
+          <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} interval={scroll ? 0 : 'preserveEnd'} />
           <YAxis tickFormatter={axisFormat(series[0])} tick={TICK} tickLine={false} axisLine={false} width={64} />
           {tooltip}
           {legend}
@@ -210,7 +213,7 @@ export default function ResultChart({ columns, rows }: Props) {
       chart = (
         <BarChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
           {grid}
-          <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} />
+          <XAxis dataKey="x" tickFormatter={fmtX} tick={TICK} tickLine={false} axisLine={false} interval={scroll ? 0 : 'preserveEnd'} />
           <YAxis tickFormatter={axisFormat(series[0])} tick={TICK} tickLine={false} axisLine={false} width={64} />
           {tooltip}
           {legend}
@@ -223,12 +226,14 @@ export default function ResultChart({ columns, rows }: Props) {
 
   return (
     <div className="space-y-1">
-      <div className="rounded-xl border border-gray-100 p-3" style={{ height }}>
-        <ResponsiveContainer width="100%" height="100%">
-          {chart}
-        </ResponsiveContainer>
+      <div className="rounded-xl border border-gray-100 p-3 overflow-x-auto" style={{ height }}>
+        <div style={{ minWidth, height: '100%' }}>
+          <ResponsiveContainer width="100%" height="100%">
+            {chart}
+          </ResponsiveContainer>
+        </div>
       </div>
-      {decision.topN && <p className="text-[11px] text-text-tertiary">Top {decision.topN} by {prettyLabel(decision.measures[0])}. Switch to the table for every row.</p>}
+      {decision.topN && <p className="text-[11px] text-text-tertiary">{decision.type === 'bar' || decision.type === 'hbar' ? `Top ${decision.topN} by ${prettyLabel(decision.measures[0])}.` : `First ${decision.topN} rows, in the answer's order.`} Switch to the table for every row.</p>}
     </div>
   );
 }
